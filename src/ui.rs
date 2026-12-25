@@ -1,7 +1,7 @@
 use egui::{Align2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Stroke, Vec2};
 
 use crate::scene::Interactable;
-use crate::state::{ActiveModal, GameState, JournalTab, CHRONO_QUARTERS, COMPASS_POETIC, JOURNAL_PAGES};
+use crate::state::{ActiveModal, GameState, JournalTab, CHRONO_QUARTERS, JOURNAL_PAGES, YULE_PATTERNS};
 use crate::world::get_region_name;
 
 const BRASS_LIGHT: Color32 = Color32::from_rgb(240, 207, 133);
@@ -118,9 +118,11 @@ fn draw_title_overlay(ctx: &egui::Context, state: &GameState, actions: &mut UiAc
                         ui.add_space(6.0);
                         ui.label(RichText::new("AETHERIUM").size(46.0).color(BRASS_LIGHT).strong());
                         ui.label(RichText::new("The Clockwork Isle").size(18.0).italics().color(PARCHMENT));
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("A Steampunk Winter's Tale · Yule Edition").size(12.5).color(Color32::from_rgb(174, 214, 240)));
                         ui.add_space(16.0);
                         ui.label(
-                            RichText::new("Three years since Master Artificer Aldous Vance vanished into the twilight, leaving the Clockwork Isle frozen at dusk. Wake the four sleeping conduits — Steam, Harmonic, Celestial, and Chrono — lower the North Chasm bridge, unseal the Chrono-Vault, and follow his trail into the Aetherium Linking Engine.")
+                            RichText::new("Three winters ago, Master Artificer Aldous Vance vanished into the twilight, leaving the Clockwork Isle suspended at the edge of dusk. Walk its silent piers, study its forgotten instruments, and uncover what still sleeps beneath the copper spires.")
                                 .size(14.0)
                                 .color(Color32::from_rgb(220, 204, 170)),
                         );
@@ -228,7 +230,7 @@ fn draw_hud(
 
         if !mouse_locked && state.melody_strip.is_none() {
             egui::Area::new("cursor_free_pill".into())
-                .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 18.0))
+                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -52.0))
                 .show(ctx, |ui| {
                     Frame::new()
                         .fill(Color32::from_rgba_premultiplied(24, 15, 9, 212))
@@ -276,7 +278,7 @@ fn draw_hud(
                     .inner_margin(Margin::symmetric(16, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("CLARA'S CADENCE:").color(BRASS_LIGHT).size(12.0));
+                            ui.label(RichText::new("WAX CYLINDER").color(BRASS_LIGHT).size(12.0));
                             let bar_heights = [10.0_f32, 15.0, 20.0, 26.0, 33.0];
                             for (idx, numeral) in ["I", "II", "III", "IV"].iter().enumerate() {
                                 let lit = active_idx == idx as i32;
@@ -404,6 +406,11 @@ fn draw_journal_modal(
                         state.modal = ActiveModal::Journal { tab: JournalTab::Page(i) };
                     }
                 }
+                if state.collected_pages[5]
+                    && ui.selectable_label(tab == JournalTab::Page(5), RichText::new("★ VI").color(AMBER)).clicked()
+                {
+                    state.modal = ActiveModal::Journal { tab: JournalTab::Page(5) };
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Close [Esc]").clicked() {
                         state.modal = ActiveModal::None;
@@ -430,8 +437,15 @@ fn draw_journal_modal(
                             ui.add_space(16.0);
                             ui.label(format!("Conduits Restored: {} / 4", state.conduits_lit_count()));
                             ui.label(format!("Drawbridge: {}", if state.bridge_lowered { "Lowered & Passable" } else { "Raised" }));
-                            ui.label(format!("Vault Seals: {}", if state.vault_unlocked { "Unsealed" } else { "Sealed" }));
-                            ui.label(format!("Journal Pages: {} / 5", state.pages_found_count()));
+                            if state.bridge_lowered {
+                                ui.label(format!("Vault Seals: {}", if state.vault_unlocked { "Unsealed" } else { "Sealed" }));
+                            }
+                            ui.label(format!("Journal Leaves: {} / 5", state.pages_found_count()));
+                            if state.yule_solved {
+                                ui.add_space(6.0);
+                                ui.label(RichText::new("★ Solstice Keepsake Discovered").size(12.5).color(AMBER).strong());
+                                ui.label(RichText::new(format!("★ Light Show: {}", YULE_PATTERNS[state.yule_pattern.min(4)].0)).size(12.0).color(BRASS_LIGHT));
+                            }
                             ui.add_space(10.0);
                             ui.label(RichText::new(format!("Almanac Seed: #{}", state.seed_code())).size(12.0).color(BRASS_MID));
                         });
@@ -450,7 +464,7 @@ fn draw_journal_modal(
                                     ui.add_space(120.0);
                                     ui.label(RichText::new(format!("Page {} — Undiscovered", page.numeral)).size(20.0).color(INK).strong());
                                     ui.add_space(10.0);
-                                    ui.label(RichText::new(format!("Explore {} to recover this leaf.", page.location)).italics().color(Color32::from_rgb(92, 66, 35)));
+                                    ui.label(RichText::new("This leaf remains lost somewhere upon the isle.").italics().color(Color32::from_rgb(92, 66, 35)));
                                 });
                             } else {
                                 egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
@@ -599,11 +613,7 @@ fn draw_spyglass_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut
                 painter.circle_stroke(c, bezel_r - 6.0, Stroke::new(1.5_f32, BRASS_LIGHT));
 
                 ui.add_space(6.0);
-                ui.label(RichText::new("The Conjunction Etched in Glass").italics().size(13.0).color(BRASS_LIGHT));
-                ui.add_space(4.0);
-                ui.label(RichText::new(format!("Ruby Outer — {}", COMPASS_POETIC[state.astrolabe_targets[0]].0)).size(12.0).color(Color32::from_rgb(255, 146, 124)));
-                ui.label(RichText::new(format!("Sapphire Middle — {}", COMPASS_POETIC[state.astrolabe_targets[1]].0)).size(12.0).color(SAPPHIRE));
-                ui.label(RichText::new(format!("Emerald Inner — {}", COMPASS_POETIC[state.astrolabe_targets[2]].0)).size(12.0).color(EMERALD));
+                ui.label(RichText::new("Three wanderers held fixed against the dusk.").italics().size(13.0).color(BRASS_LIGHT));
                 ui.add_space(10.0);
                 if ui.button("Step Back from Spyglass").clicked() {
                     state.modal = ActiveModal::None;
@@ -657,8 +667,7 @@ fn draw_telegraph_modal(ctx: &egui::Context, state: &mut GameState, actions: &mu
                         );
                     });
                 ui.add_space(8.0);
-                ui.label(RichText::new("Set Hour & Quarter on the Grand Chronometer in Central Plaza.").size(12.5).color(BRASS_LIGHT));
-                ui.label(RichText::new("Moon tide phase is recorded inside the Celestial Observatory (Page V).").italics().size(11.5).color(PARCHMENT));
+                ui.label(RichText::new("The brass arms click steadily in the salt wind.").italics().size(12.5).color(BRASS_LIGHT));
                 ui.add_space(12.0);
                 if ui.button("Step Back from Telegraph").clicked() {
                     state.modal = ActiveModal::None;
@@ -677,25 +686,12 @@ fn draw_help_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut UiA
         .show(ctx, |ui| {
             ui.label(RichText::new("NAVIGATION & INTERACTION").strong().color(BRASS_LIGHT));
             ui.label("WASD / Up-Down Move · Shift Brisk Walk · Mouse Look (Click to Lock, Esc to Free)");
-            if state.metalfx_label.is_empty() {
-                ui.label("Click / E Interact · J Journal & Live Map · M Mute · H Help · Esc Close");
-            } else {
-                ui.label("Click / E Interact · J Journal · M Mute · F MetalFX · H Help · Esc Close");
-            }
+            ui.label("Click / E Interact · J Journal & Live Map · M Mute · H Help · Esc Close");
             ui.add_space(12.0);
-            ui.label(RichText::new("EXPEDITION THREADS").strong().color(BRASS_LIGHT));
-            ui.label(format!("{} Boiler Foundry (West) — balance Alpha, Beta & Gamma (clue: Page II in the Conservatory)", if state.foundry_solved { "[x]" } else { "[ ]" }));
-            ui.label(format!("{} Resonance Conservatory (East) — sound Clara's cadence (clues: Phonograph in Plaza / Page III in Foundry)", if state.conservatory_solved { "[x]" } else { "[ ]" }));
-            ui.label(format!("{} Celestial Observatory (NW) — align the three rings (clues: Spyglass & Page IV in the Lookout)", if state.observatory_solved { "[x]" } else { "[ ]" }));
-            ui.label(format!("{} Grand Chronometer (Central Plaza) — lock watch & tide (clues: Pier Semaphore & Observatory Page V)", if state.chrono_solved { "[x]" } else { "[ ]" }));
-            ui.label(format!("{} Pull the Master Ignition Lever between the twin Tesla coils in Central Plaza", if state.bridge_lowered { "[x]" } else { "[ ]" }));
-            ui.label(format!("{} Unseal the 4 Chrono-Vault Resonators (order etched on the awakened Orrery beacons)", if state.vault_unlocked { "[x]" } else { "[ ]" }));
-            ui.label(format!("{} Awaken the Aetherium Linking Engine inside the North Sanctum", if state.awakened { "[x]" } else { "[ ]" }));
+            ui.label(RichText::new("FIELD NOTES").strong().color(BRASS_LIGHT));
+            ui.label("Aetherium keeps no simple switches. Listen closely to its chimes, watch its lights, and examine every instrument and scattered leaf you uncover.");
             ui.add_space(12.0);
             ui.label(RichText::new(format!("Active GPU Backend: {}", gpu_label(state))).size(11.5).color(BRASS_MID));
-            if !state.metalfx_label.is_empty() {
-                ui.label(RichText::new(format!("Upscaling: {} (press F to toggle)", state.metalfx_label)).size(11.5).color(BRASS_MID));
-            }
             ui.add_space(14.0);
             if ui.button("Close [Esc]").clicked() {
                 state.modal = ActiveModal::None;
@@ -732,6 +728,10 @@ fn draw_victory_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut 
                 });
                 ui.add_space(6.0);
                 ui.label(RichText::new(format!("ALMANAC #{}", state.seed_code())).size(12.0).color(BRASS_MID));
+                if state.yule_solved {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("★ Solstice Keepsake Discovered").size(12.5).color(AMBER).strong());
+                }
                 ui.add_space(26.0);
                 ui.horizontal(|ui| {
                     ui.add_space(90.0);

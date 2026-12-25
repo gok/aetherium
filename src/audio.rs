@@ -92,36 +92,323 @@ pub fn synth_ratchet() -> Vec<f32> {
     out
 }
 
-pub fn synth_organ_note(freq: f32, duration: f32) -> Vec<f32> {
-    let n = (SAMPLE_RATE as f32 * duration) as usize;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let t = i as f32 / SAMPLE_RATE as f32;
-        let attack = (t / 0.045).min(1.0);
-        let release = ((duration - t) / (duration * 0.35)).clamp(0.0, 1.0);
-        let env = attack * release;
-        let w1 = (TAU * freq * t).sin() * 0.28;
-        let w2 = (TAU * freq * 2.0 * t).sin() * 0.14;
-        let w3 = (TAU * freq * 3.0 * t).sin() * 0.06;
-        out.push((w1 + w2 + w3) * env);
-    }
-    out
+#[derive(Clone, Copy)]
+enum Timbre {
+    MusicBox,
+    PipeOrgan,
+    TubularBells,
 }
 
-pub fn synth_arpeggio(freqs: &[f32], step_sec: f32, note_dur: f32) -> Vec<f32> {
-    let total_sec = freqs.len() as f32 * step_sec + note_dur;
-    let n = (SAMPLE_RATE as f32 * total_sec) as usize;
-    let mut out = vec![0.0; n];
-    for (idx, &f) in freqs.iter().enumerate() {
-        let start = (idx as f32 * step_sec * SAMPLE_RATE as f32) as usize;
-        let note = synth_organ_note(f, note_dur);
-        for (j, &s) in note.iter().enumerate() {
-            if start + j < n {
-                out[start + j] = (out[start + j] + s * 0.85).clamp(-0.95, 0.95);
+#[inline]
+fn midi_freq(midi: i32) -> f32 {
+    440.0 * 2.0_f32.powf((midi - 69) as f32 / 12.0)
+}
+
+fn mix_note(buf: &mut [f32], start_sec: f32, dur_sec: f32, freq: f32, vel: f32, timbre: Timbre) {
+    let sr = SAMPLE_RATE as f32;
+    let start_idx = (start_sec * sr).max(0.0) as usize;
+    let ring_sec = match timbre {
+        Timbre::MusicBox => dur_sec + 0.55,
+        Timbre::PipeOrgan => dur_sec + 0.28,
+        Timbre::TubularBells => dur_sec + 1.15,
+    };
+    let len = (ring_sec * sr) as usize;
+    let end_idx = (start_idx + len).min(buf.len());
+    for (k, sample) in buf[start_idx..end_idx].iter_mut().enumerate() {
+        let t = k as f32 / sr;
+        let w = match timbre {
+            Timbre::MusicBox => {
+                let atk = (t / 0.004).min(1.0);
+                let dec = (-t * (2.6 + 1.8 / (dur_sec.max(0.15) + 0.35))).exp();
+                let h1 = (TAU * freq * t).sin() * 0.52;
+                let h2 = (TAU * freq * 2.0 * t).sin() * 0.24 * (-t * 4.2).exp();
+                let h3 = (TAU * freq * 3.0 * t).sin() * 0.14 * (-t * 6.5).exp();
+                let h4 = (TAU * freq * 4.02 * t).sin() * 0.08 * (-t * 9.5).exp();
+                (h1 + h2 + h3 + h4) * atk * dec
+            }
+            Timbre::PipeOrgan => {
+                let atk = (t / 0.035).min(1.0);
+                let rel = if t > dur_sec {
+                    (1.0 - (t - dur_sec) / 0.28).clamp(0.0, 1.0).powi(2)
+                } else {
+                    1.0
+                };
+                let vib = 1.0 + 0.0028 * (TAU * 5.2 * t).sin() * (t / 0.18).min(1.0);
+                let p1 = TAU * freq * vib * t;
+                let p2 = TAU * (freq * 1.0022) * t;
+                let w1 = (p1.sin() + p2.sin()) * 0.24;
+                let w2 = (p1 * 2.0).sin() * 0.20;
+                let w3 = (p1 * 3.0).sin() * 0.11;
+                let w4 = (p1 * 4.0).sin() * 0.06;
+                let w5 = (p1 * 5.0).sin() * 0.03;
+                (w1 + w2 + w3 + w4 + w5) * atk * rel
+            }
+            Timbre::TubularBells => {
+                let atk = (t / 0.005).min(1.0);
+                let env_f = (-t * 1.45).exp();
+                let p = TAU * freq * t;
+                let h1 = p.sin() * 0.44 * env_f;
+                let h2 = (p * 2.0).sin() * 0.26 * (-t * 2.6).exp();
+                let h3 = (p * 2.76).sin() * 0.18 * (-t * 4.8).exp();
+                let h4 = (p * 5.40).sin() * 0.08 * (-t * 8.5).exp();
+                (h1 + h2 + h3 + h4) * atk
+            }
+        };
+        *sample += w * vel;
+    }
+}
+
+fn apply_hall_reverb(buf: &mut [f32]) {
+    let d1 = (SAMPLE_RATE as f32 * 0.047) as usize;
+    let d2 = (SAMPLE_RATE as f32 * 0.103) as usize;
+    let d3 = (SAMPLE_RATE as f32 * 0.179) as usize;
+    let dry = buf.to_vec();
+    for (i, sample) in buf.iter_mut().enumerate() {
+        let mut s = dry[i];
+        if i >= d1 {
+            s += dry[i - d1] * 0.22;
+        }
+        if i >= d2 {
+            s += dry[i - d2] * 0.13;
+        }
+        if i >= d3 {
+            s += dry[i - d3] * 0.07;
+        }
+        *sample = (s * 0.92).tanh();
+    }
+}
+
+/// Render a polyphonic score: `(Timbre, &[(start_beat, dur_beat, midi_note, velocity)])`.
+fn synth_score(bpm: f32, voices: &[(Timbre, &[(f32, f32, i32, f32)])]) -> Vec<f32> {
+    let beat_sec = 60.0 / bpm;
+    let mut max_end = 0.5_f32;
+    for (timbre, notes) in voices {
+        let tail = match timbre {
+            Timbre::MusicBox => 0.60,
+            Timbre::PipeOrgan => 0.35,
+            Timbre::TubularBells => 1.20,
+        };
+        for &(sb, db, _, _) in *notes {
+            let end = (sb + db) * beat_sec + tail;
+            if end > max_end {
+                max_end = end;
             }
         }
     }
-    out
+    let mut buf = vec![0.0_f32; (max_end * SAMPLE_RATE as f32) as usize];
+    for (timbre, notes) in voices {
+        for &(sb, db, midi, vel) in *notes {
+            mix_note(&mut buf, sb * beat_sec, db * beat_sec, midi_freq(midi), vel, *timbre);
+        }
+    }
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_organ_note(freq: f32, duration: f32) -> Vec<f32> {
+    let len = ((duration + 0.32) * SAMPLE_RATE as f32) as usize;
+    let mut buf = vec![0.0_f32; len];
+    mix_note(&mut buf, 0.0, duration, freq, 0.58, Timbre::PipeOrgan);
+    buf
+}
+
+pub fn synth_music_box_chime(freq: f32) -> Vec<f32> {
+    let len = (0.75 * SAMPLE_RATE as f32) as usize;
+    let mut buf = vec![0.0_f32; len];
+    mix_note(&mut buf, 0.0, 0.25, freq, 0.52, Timbre::MusicBox);
+    mix_note(&mut buf, 0.03, 0.22, freq * 2.0, 0.24, Timbre::MusicBox);
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_carol_deck_the_halls() -> Vec<f32> {
+    // C Major, 4/4, 165 BPM
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 1.4, 67, 0.44), (1.5, 0.5, 65, 0.40), (2.0, 0.9, 64, 0.42), (3.0, 0.9, 62, 0.42),
+        (4.0, 0.9, 60, 0.44), (5.0, 0.9, 62, 0.42), (6.0, 0.9, 64, 0.42), (7.0, 0.9, 60, 0.42),
+        (8.0, 0.48, 62, 0.42), (8.5, 0.48, 64, 0.42), (9.0, 0.48, 65, 0.42), (9.5, 0.48, 62, 0.42),
+        (10.0, 1.4, 64, 0.46), (11.5, 0.5, 62, 0.40), (12.0, 0.9, 60, 0.44), (13.0, 0.9, 59, 0.42),
+        (14.0, 2.2, 60, 0.50),
+    ];
+    let harm: &[(f32, f32, i32, f32)] = &[
+        (0.0, 3.8, 48, 0.24), (0.0, 3.8, 52, 0.20),
+        (4.0, 3.8, 48, 0.24), (4.0, 3.8, 55, 0.18),
+        (8.0, 1.9, 43, 0.24), (8.0, 1.9, 55, 0.18),
+        (10.0, 1.9, 48, 0.22), (12.0, 1.9, 43, 0.24),
+        (14.0, 2.2, 48, 0.28), (14.0, 2.2, 55, 0.22), (14.0, 2.2, 64, 0.18),
+    ];
+    synth_score(165.0, &[(Timbre::PipeOrgan, mel), (Timbre::PipeOrgan, harm)])
+}
+
+pub fn synth_carol_silent_night() -> Vec<f32> {
+    // C Major, 6/8 feel (3 beats/bar), 180 BPM
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 1.45, 67, 0.42), (1.5, 0.5, 69, 0.38), (2.0, 0.95, 67, 0.40),
+        (3.0, 2.8, 64, 0.44),
+        (6.0, 1.45, 67, 0.42), (7.5, 0.5, 69, 0.38), (8.0, 0.95, 67, 0.40),
+        (9.0, 2.8, 64, 0.44),
+        (12.0, 1.9, 74, 0.46), (14.0, 0.95, 74, 0.42),
+        (15.0, 2.8, 71, 0.44),
+        (18.0, 1.9, 72, 0.48), (20.0, 0.95, 72, 0.42),
+        (21.0, 2.8, 67, 0.46),
+    ];
+    let shimmer: &[(f32, f32, i32, f32)] = &[
+        (0.0, 1.0, 79, 0.18), (3.0, 1.5, 76, 0.18),
+        (6.0, 1.0, 79, 0.18), (9.0, 1.5, 76, 0.18),
+        (12.0, 1.5, 86, 0.16), (15.0, 1.5, 83, 0.16),
+        (18.0, 1.5, 84, 0.18), (21.0, 2.0, 79, 0.20),
+    ];
+    let bass: &[(f32, f32, i32, f32)] = &[
+        (0.0, 5.8, 48, 0.24), (0.0, 5.8, 55, 0.16),
+        (6.0, 5.8, 48, 0.24), (6.0, 5.8, 52, 0.16),
+        (12.0, 5.8, 43, 0.24), (12.0, 5.8, 55, 0.16),
+        (18.0, 5.8, 48, 0.26), (18.0, 5.8, 52, 0.18), (18.0, 5.8, 55, 0.16),
+    ];
+    synth_score(
+        180.0,
+        &[(Timbre::PipeOrgan, mel), (Timbre::PipeOrgan, bass), (Timbre::MusicBox, shimmer)],
+    )
+}
+
+pub fn synth_carol_we_three_kings() -> Vec<f32> {
+    // E Minor, 3/4, 165 BPM
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 1.9, 71, 0.44), (2.0, 0.9, 69, 0.40),
+        (3.0, 1.9, 67, 0.42), (5.0, 0.9, 64, 0.40),
+        (6.0, 0.9, 66, 0.40), (7.0, 0.9, 67, 0.42), (8.0, 0.9, 66, 0.40),
+        (9.0, 2.8, 64, 0.46),
+        (12.0, 1.9, 71, 0.44), (14.0, 0.9, 69, 0.40),
+        (15.0, 1.9, 67, 0.42), (17.0, 0.9, 64, 0.40),
+        (18.0, 0.9, 66, 0.40), (19.0, 0.9, 67, 0.42), (20.0, 0.9, 66, 0.40),
+        (21.0, 2.9, 64, 0.50),
+    ];
+    let bells: &[(f32, f32, i32, f32)] = &[
+        (0.0, 2.8, 52, 0.24), (3.0, 2.8, 52, 0.22),
+        (6.0, 2.8, 47, 0.22), (9.0, 2.8, 52, 0.24),
+        (12.0, 2.8, 52, 0.24), (15.0, 2.8, 52, 0.22),
+        (18.0, 2.8, 47, 0.24), (21.0, 2.9, 52, 0.28), (21.0, 2.9, 59, 0.18),
+    ];
+    synth_score(165.0, &[(Timbre::MusicBox, mel), (Timbre::TubularBells, bells)])
+}
+
+pub fn synth_carol_of_the_bells() -> Vec<f32> {
+    // E Minor, 3/4, 192 BPM
+    let mel: &[(f32, f32, i32, f32)] = &[
+        // Ostinato x4
+        (0.0, 0.95, 67, 0.42), (1.0, 0.48, 66, 0.36), (1.5, 0.48, 67, 0.38), (2.0, 0.95, 64, 0.40),
+        (3.0, 0.95, 67, 0.42), (4.0, 0.48, 66, 0.36), (4.5, 0.48, 67, 0.38), (5.0, 0.95, 64, 0.40),
+        (6.0, 0.95, 67, 0.44), (7.0, 0.48, 66, 0.38), (7.5, 0.48, 67, 0.40), (8.0, 0.95, 64, 0.42),
+        (9.0, 0.95, 67, 0.44), (10.0, 0.48, 66, 0.38), (10.5, 0.48, 67, 0.40), (11.0, 0.95, 64, 0.42),
+        // Rising answer
+        (12.0, 0.95, 71, 0.46), (13.0, 0.48, 69, 0.40), (13.5, 0.48, 71, 0.42), (14.0, 0.95, 67, 0.44),
+        (15.0, 0.95, 76, 0.48), (16.0, 0.48, 74, 0.42), (16.5, 0.48, 72, 0.42), (17.0, 0.95, 71, 0.44),
+        (18.0, 0.95, 69, 0.44), (19.0, 0.48, 67, 0.40), (19.5, 0.48, 66, 0.38), (20.0, 0.95, 67, 0.42),
+        (21.0, 2.8, 64, 0.50), (21.0, 2.8, 67, 0.30),
+    ];
+    let bass: &[(f32, f32, i32, f32)] = &[
+        (0.0, 2.8, 52, 0.24), (3.0, 2.8, 50, 0.24), (6.0, 2.8, 48, 0.24), (9.0, 2.8, 47, 0.26),
+        (12.0, 2.8, 52, 0.26), (15.0, 2.8, 48, 0.26), (18.0, 2.8, 47, 0.26),
+        (21.0, 2.8, 52, 0.30), (21.0, 2.8, 59, 0.20),
+    ];
+    synth_score(192.0, &[(Timbre::TubularBells, mel), (Timbre::TubularBells, bass)])
+}
+
+pub fn synth_carol_god_rest_ye_merry() -> Vec<f32> {
+    // E Minor, 4/4, 156 BPM
+    let bells: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.9, 64, 0.42),
+        (1.0, 0.9, 64, 0.42), (2.0, 0.9, 71, 0.46), (3.0, 0.9, 71, 0.44), (4.0, 0.9, 69, 0.42),
+        (5.0, 0.9, 67, 0.42), (6.0, 0.9, 66, 0.42), (7.0, 0.9, 64, 0.42), (8.0, 0.9, 62, 0.40),
+        (9.0, 0.9, 64, 0.42), (10.0, 0.9, 66, 0.44), (11.0, 0.9, 67, 0.44), (12.0, 0.9, 69, 0.46),
+        (13.0, 3.2, 71, 0.50),
+    ];
+    let organ: &[(f32, f32, i32, f32)] = &[
+        (0.0, 4.8, 52, 0.22), (0.0, 4.8, 55, 0.16),
+        (5.0, 3.8, 50, 0.22), (5.0, 3.8, 55, 0.16),
+        (9.0, 3.8, 48, 0.22), (9.0, 3.8, 52, 0.16),
+        (13.0, 3.2, 47, 0.26), (13.0, 3.2, 54, 0.18), (13.0, 3.2, 59, 0.18),
+    ];
+    synth_score(156.0, &[(Timbre::TubularBells, bells), (Timbre::PipeOrgan, organ)])
+}
+
+pub fn synth_carol_o_christmas_tree() -> Vec<f32> {
+    // F Major, 3/4, 122 BPM
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.95, 60, 0.40),
+        (1.0, 0.72, 65, 0.44), (1.75, 0.24, 65, 0.36), (2.0, 0.95, 65, 0.44), (3.0, 0.95, 67, 0.42),
+        (4.0, 0.72, 69, 0.46), (4.75, 0.24, 69, 0.38), (5.0, 1.45, 69, 0.46), (6.5, 0.48, 69, 0.38),
+        (7.0, 0.48, 67, 0.42), (7.5, 0.48, 69, 0.42), (8.0, 0.95, 70, 0.46), (9.0, 0.95, 64, 0.42),
+        (10.0, 0.95, 67, 0.42), (11.0, 2.0, 65, 0.48),
+    ];
+    let acc: &[(f32, f32, i32, f32)] = &[
+        (1.0, 2.8, 53, 0.22), (1.0, 2.8, 60, 0.16),
+        (4.0, 2.8, 57, 0.20), (4.0, 2.8, 60, 0.16),
+        (7.0, 1.8, 58, 0.22), (9.0, 1.8, 48, 0.22),
+        (11.0, 2.0, 53, 0.26), (11.0, 2.0, 57, 0.18), (11.0, 2.0, 60, 0.18),
+    ];
+    synth_score(122.0, &[(Timbre::MusicBox, mel), (Timbre::MusicBox, acc)])
+}
+
+pub fn synth_carol_jingle_bells() -> Vec<f32> {
+    // C Major, 4/4, 180 BPM
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.9, 76, 0.44), (1.0, 0.9, 76, 0.44), (2.0, 1.8, 76, 0.48),
+        (4.0, 0.9, 76, 0.44), (5.0, 0.9, 76, 0.44), (6.0, 1.8, 76, 0.48),
+        (8.0, 0.9, 76, 0.44), (9.0, 0.9, 79, 0.46), (10.0, 1.4, 72, 0.46), (11.5, 0.48, 74, 0.40),
+        (12.0, 3.2, 76, 0.50),
+    ];
+    let acc: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.9, 60, 0.22), (2.0, 0.9, 67, 0.20),
+        (4.0, 0.9, 60, 0.22), (6.0, 0.9, 67, 0.20),
+        (8.0, 0.9, 60, 0.22), (10.0, 0.9, 67, 0.20),
+        (12.0, 3.2, 60, 0.24), (12.0, 3.2, 64, 0.18), (12.0, 3.2, 67, 0.18),
+    ];
+    synth_score(180.0, &[(Timbre::MusicBox, mel), (Timbre::MusicBox, acc)])
+}
+
+pub fn synth_carol_joy_to_the_world() -> Vec<f32> {
+    // C Major, 4/4, 140 BPM
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.95, 72, 0.44), (1.0, 0.72, 71, 0.42), (1.75, 0.24, 69, 0.36), (2.0, 1.45, 67, 0.44), (3.5, 0.48, 65, 0.38),
+        (4.0, 0.95, 64, 0.42), (5.0, 0.95, 62, 0.42), (6.0, 1.45, 60, 0.46), (7.5, 0.48, 67, 0.40),
+        (8.0, 1.45, 69, 0.44), (9.5, 0.48, 69, 0.40), (10.0, 1.45, 71, 0.44), (11.5, 0.48, 71, 0.40),
+        (12.0, 3.2, 72, 0.50),
+    ];
+    let organ_chords: &[(f32, f32, i32, f32)] = &[
+        (0.0, 3.8, 48, 0.24), (0.0, 3.8, 52, 0.18), (0.0, 3.8, 55, 0.18),
+        (4.0, 3.8, 48, 0.24), (4.0, 3.8, 55, 0.16),
+        (8.0, 1.9, 41, 0.24), (8.0, 1.9, 53, 0.16),
+        (10.0, 1.9, 43, 0.24), (10.0, 1.9, 55, 0.16),
+        (12.0, 3.2, 48, 0.28), (12.0, 3.2, 52, 0.20), (12.0, 3.2, 55, 0.20), (12.0, 3.2, 60, 0.20),
+    ];
+    synth_score(
+        140.0,
+        &[(Timbre::TubularBells, mel), (Timbre::PipeOrgan, organ_chords)],
+    )
+}
+
+pub fn synth_harbor_bells() -> Vec<f32> {
+    // Brief "I Saw Three Ships" phrase in F Major
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.5, 60, 0.40),
+        (0.5, 0.95, 65, 0.44),
+        (1.5, 0.5, 65, 0.38),
+        (2.0, 0.95, 67, 0.42),
+        (3.0, 0.5, 69, 0.42),
+        (3.5, 2.0, 72, 0.48),
+    ];
+    synth_score(168.0, &[(Timbre::TubularBells, mel)])
+}
+
+pub fn synth_spyglass_chime() -> Vec<f32> {
+    // Delicate E Minor starlight celesta shimmer
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.6, 76, 0.34),
+        (0.6, 0.6, 71, 0.32),
+        (1.2, 0.6, 67, 0.30),
+        (1.8, 1.6, 76, 0.36),
+    ];
+    synth_score(120.0, &[(Timbre::MusicBox, mel)])
 }
 
 pub fn synth_bridge_rumble() -> Vec<f32> {
@@ -161,8 +448,12 @@ pub struct AudioEngine {
     _stream: Option<rodio::OutputStream>,
     #[cfg(not(target_arch = "wasm32"))]
     handle: Option<rodio::OutputStreamHandle>,
+    #[cfg(not(target_arch = "wasm32"))]
+    music_sink: Option<rodio::Sink>,
     #[cfg(target_arch = "wasm32")]
     ctx: Option<web_sys::AudioContext>,
+    #[cfg(target_arch = "wasm32")]
+    music_source: Option<web_sys::AudioBufferSourceNode>,
 }
 
 impl AudioEngine {
@@ -174,6 +465,7 @@ impl AudioEngine {
                     muted: false,
                     _stream: Some(stream),
                     handle: Some(handle),
+                    music_sink: None,
                 },
                 Err(e) => {
                     log::warn!("Audio disabled (no output device): {e}");
@@ -181,6 +473,7 @@ impl AudioEngine {
                         muted: false,
                         _stream: None,
                         handle: None,
+                        music_sink: None,
                     }
                 }
             }
@@ -190,6 +483,7 @@ impl AudioEngine {
             Self {
                 muted: false,
                 ctx: None,
+                music_source: None,
             }
         }
     }
@@ -205,6 +499,28 @@ impl AudioEngine {
             if let Some(ctx) = &self.ctx {
                 let _ = ctx.resume();
             }
+        }
+    }
+
+    pub fn stop_music(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(sink) = self.music_sink.take() {
+                sink.stop();
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(src) = self.music_source.take() {
+                let _ = web_sys::AudioScheduledSourceNode::stop(&src);
+            }
+        }
+    }
+
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        if muted {
+            self.stop_music();
         }
     }
 
@@ -242,15 +558,108 @@ impl AudioEngine {
         }
     }
 
+    pub fn play_music(&mut self, samples: Vec<f32>) {
+        self.stop_music();
+        if self.muted || samples.is_empty() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(handle) = &self.handle {
+                if let Ok(sink) = rodio::Sink::try_new(handle) {
+                    sink.set_volume(0.55);
+                    sink.append(rodio::buffer::SamplesBuffer::new(1, SAMPLE_RATE, samples));
+                    self.music_sink = Some(sink);
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.unlock();
+            if let Some(ctx) = &self.ctx {
+                if let Ok(buf) = ctx.create_buffer(1, samples.len() as u32, SAMPLE_RATE as f32) {
+                    let _ = buf.copy_to_channel(&samples, 0);
+                    if let Ok(src) = ctx.create_buffer_source() {
+                        src.set_buffer(Some(&buf));
+                        if let Ok(gain) = ctx.create_gain() {
+                            gain.gain().set_value(0.55);
+                            let _ = src.connect_with_audio_node(&gain);
+                            let _ = gain.connect_with_audio_node(&ctx.destination());
+                            let _ = src.start();
+                            self.music_source = Some(src);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn play_footstep(&mut self) { self.play_samples(synth_footstep()); }
     pub fn play_lever(&mut self) { self.play_samples(synth_lever()); }
     pub fn play_valve(&mut self, open: bool) { self.play_samples(synth_valve(open)); }
     pub fn play_steam(&mut self) { self.play_samples(synth_steam_hiss()); }
     pub fn play_ratchet(&mut self) { self.play_samples(synth_ratchet()); }
     pub fn play_organ(&mut self, freq: f32, dur: f32) { self.play_samples(synth_organ_note(freq, dur)); }
-    pub fn play_page(&mut self) { self.play_samples(synth_arpeggio(&[523.25, 659.25], 0.09, 0.32)); }
-    pub fn play_surge(&mut self) { self.play_samples(synth_arpeggio(&[196.0, 246.94, 293.66, 392.0, 493.88], 0.11, 0.75)); }
+    pub fn play_page(&mut self) {
+        let len = (0.65 * SAMPLE_RATE as f32) as usize;
+        let mut buf = vec![0.0_f32; len];
+        mix_note(&mut buf, 0.0, 0.18, 523.25, 0.44, Timbre::MusicBox);
+        mix_note(&mut buf, 0.09, 0.25, 659.25, 0.46, Timbre::MusicBox);
+        apply_hall_reverb(&mut buf);
+        self.play_samples(buf);
+    }
+    pub fn play_yule_chime(&mut self, freq: f32) { self.play_samples(synth_music_box_chime(freq)); }
+    pub fn play_carol_deck_the_halls(&mut self) { self.play_music(synth_carol_deck_the_halls()); }
+    pub fn play_carol_silent_night(&mut self) { self.play_music(synth_carol_silent_night()); }
+    pub fn play_carol_we_three_kings(&mut self) { self.play_music(synth_carol_we_three_kings()); }
+    pub fn play_carol_of_the_bells(&mut self) { self.play_music(synth_carol_of_the_bells()); }
+    pub fn play_carol_god_rest_ye_merry(&mut self) { self.play_music(synth_carol_god_rest_ye_merry()); }
+    pub fn play_carol_o_christmas_tree(&mut self) { self.play_music(synth_carol_o_christmas_tree()); }
+    pub fn play_carol_jingle_bells(&mut self) { self.play_music(synth_carol_jingle_bells()); }
+    pub fn play_carol_joy_to_the_world(&mut self) { self.play_music(synth_carol_joy_to_the_world()); }
+    pub fn play_harbor_bells(&mut self) { self.play_music(synth_harbor_bells()); }
+    pub fn play_spyglass_chime(&mut self) { self.play_music(synth_spyglass_chime()); }
+    pub fn play_yule_pattern_carol(&mut self, pattern: usize) {
+        match pattern % 5 {
+            0 => self.play_carol_o_christmas_tree(),
+            1 => self.play_carol_jingle_bells(),
+            2 => self.play_carol_deck_the_halls(),
+            3 => self.play_carol_of_the_bells(),
+            _ => self.play_carol_joy_to_the_world(),
+        }
+    }
     pub fn play_bridge(&mut self) { self.play_samples(synth_bridge_rumble()); }
     pub fn play_error(&mut self) { self.play_samples(synth_error_clunk()); }
-    pub fn play_finale(&mut self) { self.play_samples(synth_arpeggio(&[130.81, 196.0, 261.63, 329.63, 392.0, 523.25], 0.14, 2.2)); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn christmas_carols_synthesize_cleanly() {
+        let tracks: [(&str, Vec<f32>); 10] = [
+            ("deck_the_halls", synth_carol_deck_the_halls()),
+            ("silent_night", synth_carol_silent_night()),
+            ("we_three_kings", synth_carol_we_three_kings()),
+            ("carol_of_the_bells", synth_carol_of_the_bells()),
+            ("god_rest_ye_merry", synth_carol_god_rest_ye_merry()),
+            ("o_christmas_tree", synth_carol_o_christmas_tree()),
+            ("jingle_bells", synth_carol_jingle_bells()),
+            ("joy_to_the_world", synth_carol_joy_to_the_world()),
+            ("harbor_bells", synth_harbor_bells()),
+            ("spyglass_chime", synth_spyglass_chime()),
+        ];
+        for (name, buf) in tracks {
+            assert!(!buf.is_empty(), "{name} should be non-empty");
+            assert!(buf.len() <= SAMPLE_RATE as usize * 11, "{name} too long: {} samples", buf.len());
+            let mut peak = 0.0_f32;
+            for &s in &buf {
+                assert!(s.is_finite(), "{name} produced non-finite sample");
+                peak = peak.max(s.abs());
+            }
+            assert!(peak > 0.08, "{name} peak too quiet: {peak}");
+            assert!(peak <= 1.0, "{name} clipped: {peak}");
+        }
+    }
 }

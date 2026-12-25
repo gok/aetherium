@@ -27,7 +27,8 @@ struct DepthParams {
 @group(0) @binding(0) var<uniform> frame: FrameUniform;
 @group(0) @binding(1) var t_shadow: texture_depth_2d;
 @group(0) @binding(2) var s_shadow: sampler_comparison;
-@group(1) @binding(0) var<uniform> obj: ObjectUniform;
+@group(1) @binding(0) var<storage, read> objs: array<ObjectUniform>;
+@group(1) @binding(1) var<storage, read> inst_ids: array<u32>;
 @group(2) @binding(0) var t_scene_depth: texture_depth_2d;
 @group(2) @binding(1) var<uniform> depth_params: DepthParams;
 
@@ -47,10 +48,13 @@ struct VsOut {
     @location(3) up: vec3<f32>,
     @location(4) to_cam: vec3<f32>,
     @location(5) puff_radius: f32,
+    @location(6) @interpolate(flat) obj_idx: u32,
 };
 
 @vertex
-fn vs_main(in: VsIn) -> VsOut {
+fn vs_main(in: VsIn, @builtin(instance_index) inst: u32) -> VsOut {
+    let obj_idx = inst_ids[inst];
+    let obj = objs[obj_idx];
     let size_x = obj.model[0].x;
     let size_y = obj.model[0].y;
     let jet_axis = obj.model[1].xyz;
@@ -87,6 +91,7 @@ fn vs_main(in: VsIn) -> VsOut {
     out.up = up;
     out.to_cam = to_cam;
     out.puff_radius = 0.5 * min(size_x, size_y);
+    out.obj_idx = obj_idx;
     return out;
 }
 
@@ -173,6 +178,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
 
+    let obj = objs[in.obj_idx];
     let t = frame.params.x;
     let dawn = frame.params.y;
     let spin = obj.model[0].z;

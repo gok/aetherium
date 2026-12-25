@@ -3,8 +3,7 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use crate::renderer::{DrawCmd, FrameUniform, MeshId};
 use crate::state::{
-    GameState, InteractAction, CHRONO_QUARTERS, CHRONO_TIDES, COMPASS_LABELS, CONDUIT_SYMBOLS,
-    ORGAN_NOTES, VALVE_NAMES, ASTROLABE_NAMES,
+    GameState, InteractAction, CONDUIT_SYMBOLS, ORGAN_NOTES, YULE_COLORS, YULE_PATTERNS,
 };
 use crate::textures::TexId;
 use crate::world::{get_terrain_height, Obstacle, WallSegment};
@@ -150,6 +149,9 @@ impl WorldScene {
         add(31.4, 8.6, 0.62);
         // Relocated Antique Brass Phonograph in Central Clockwork Plaza (clear of steam grates & causeway)
         add(5.8, -2.0, 0.75);
+        // Grand Clockwork Yule Tree & Clockwork Snowman
+        add(-8.4, -2.4, 1.55);
+        add(5.2, 20.6, 0.75);
         // Observatory walls (SE opening kept wide!)
         for i in 0..12 {
             let a = (i as f32 / 12.0) * TAU;
@@ -200,68 +202,85 @@ impl WorldScene {
         self.interactables.clear();
         let p_y = |x: f32, z: f32| get_terrain_height(x, z, false);
 
-        // Journal Page I..IV (clues cross-pollinated away from their machines)
+        // Journal Page I..V (clues cross-pollinated away from their machines)
         self.interactables.push(Interactable::from_center(
             InteractAction::CollectPage(0), Vec3::new(2.3, p_y(2.3, 29.0) + 1.0, 29.0),
-            Vec3::new(0.6, 0.9, 0.6), "Journal Page I — A Letter to the Latecomer", "Read & collect page",
+            Vec3::new(0.6, 0.9, 0.6), "Weathered Ledger Leaf", "Read",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::CollectPage(1), Vec3::new(28.4, p_y(28.4, 8.9) + 1.0, 8.9),
-            Vec3::new(0.6, 0.9, 0.6), "Journal Page II — The Forge's Quiet Covenant", "Read & collect page",
+            Vec3::new(0.6, 0.9, 0.6), "Weathered Ledger Leaf", "Read",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::CollectPage(2), Vec3::new(-28.4, p_y(-28.4, -1.2) + 1.0, -1.2),
-            Vec3::new(0.6, 0.9, 0.6), "Journal Page III — Clara's Hymn Beneath the Glass", "Read & collect page",
+            Vec3::new(0.6, 0.9, 0.6), "Weathered Ledger Leaf", "Read",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::CollectPage(3), Vec3::new(21.8, p_y(21.8, -20.8) + 1.0, -20.8),
-            Vec3::new(0.6, 0.9, 0.6), "Journal Page IV — Vance's Last Vigil", "Read & collect page",
+            Vec3::new(0.6, 0.9, 0.6), "Weathered Ledger Leaf", "Read",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::CollectPage(4), Vec3::new(-25.2, p_y(-25.2, -18.6) + 1.0, -18.6),
-            Vec3::new(0.6, 0.9, 0.6), "Journal Page V — The Silent Chronometer", "Read & collect page",
+            Vec3::new(0.6, 0.9, 0.6), "Weathered Ledger Leaf", "Read",
         ));
         // Arrival Pier Semaphore Telegraph
         self.interactables.push(Interactable::from_center(
             InteractAction::InspectTelegraph, Vec3::new(2.95, 3.0, 24.4),
-            Vec3::new(0.7, 1.5, 0.7), "Harbor Semaphore Telegraph", "Read tapped harbor watch signal",
+            Vec3::new(0.7, 1.5, 0.7), "Harbor Semaphore", "Inspect",
         ));
         // Grand Chronometer Console controls (Central Plaza, plaza-facing -Z side)
         self.interactables.push(Interactable::from_center(
             InteractAction::CycleChronoHour, Vec3::new(6.05, 5.45, 7.62),
-            Vec3::new(0.36, 0.55, 0.45), "Chronometer Hour Dial", "Advance watch hour",
+            Vec3::new(0.36, 0.55, 0.45), "Brass Hour Wheel", "Turn",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::CycleChronoQuarter, Vec3::new(6.80, 5.45, 7.62),
-            Vec3::new(0.36, 0.55, 0.45), "Chronometer Minute Dial", "Advance quarter hour",
+            Vec3::new(0.36, 0.55, 0.45), "Brass Minute Wheel", "Turn",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::CycleChronoTide, Vec3::new(7.55, 5.45, 7.62),
-            Vec3::new(0.36, 0.55, 0.45), "Chronometer Tide Dial", "Cycle moon tide phase",
+            Vec3::new(0.36, 0.55, 0.45), "Tide Wheel", "Turn",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::TestChronometer, Vec3::new(8.15, 5.55, 7.95),
-            Vec3::new(0.45, 0.85, 0.48), "Engage Chronometer Lever", "Lock harbor watch & ignite conduit",
+            Vec3::new(0.45, 0.85, 0.48), "Escapement Lever", "Pull",
         ));
         // 4 Sanctum Vault Resonator Pedestals
         for (slot, &(vx, vz)) in [(-3.6_f32, -38.4_f32), (3.6, -38.4), (-3.6, -45.6), (3.6, -45.6)].iter().enumerate() {
             self.interactables.push(Interactable::from_center(
                 InteractAction::CycleVaultSeal(slot), Vec3::new(vx, 5.55, vz),
-                Vec3::new(0.7, 1.1, 0.7), format!("Vault Seal {}", ["I", "II", "III", "IV"][slot]), "Cycle conduit glyph",
+                Vec3::new(0.7, 1.1, 0.7), format!("Vault Resonator {}", ["I", "II", "III", "IV"][slot]), "Turn",
             ));
         }
+
+        // Grand Clockwork Yule Tree Solstice Prism Dials (I..IV) & Clara's Keepsake Box
+        let yt = Vec3::new(-8.4, 4.05, -2.4);
+        for (slot, &ang) in [-0.35_f32, 0.35, 1.05, 1.75].iter().enumerate() {
+            let px = yt.x + ang.cos() * 1.52;
+            let pz = yt.z + ang.sin() * 1.52;
+            self.interactables.push(Interactable::from_center(
+                InteractAction::CycleYuleDial(slot), Vec3::new(px, yt.y + 0.78, pz),
+                Vec3::new(0.42, 0.72, 0.42),
+                format!("Glass Prism {}", ["I", "II", "III", "IV"][slot]),
+                "Turn",
+            ));
+        }
+        self.interactables.push(Interactable::from_center(
+            InteractAction::InspectYuleBox, Vec3::new(yt.x + 1.48, yt.y + 0.35, yt.z + 1.12),
+            Vec3::new(0.62, 0.56, 0.62), "Clockwork Keepsake Box", "Examine",
+        ));
 
         // Foundry 4 valves + reset lever
         for i in 0..4 {
             let vz = 4.0 + (i as f32 - 1.5) * 2.05;
             self.interactables.push(Interactable::from_center(
                 InteractAction::ToggleValve(i), Vec3::new(-30.7, 5.53, vz),
-                Vec3::new(0.6, 0.78, 0.75), VALVE_NAMES[i].0, "Toggle steam valve",
+                Vec3::new(0.6, 0.78, 0.75), format!("Iron Valve {}", ["I", "II", "III", "IV"][i]), "Turn",
             ));
         }
         self.interactables.push(Interactable::from_center(
             InteractAction::ResetValves, Vec3::new(-29.6, 5.2, 9.2),
-            Vec3::new(0.65, 1.0, 0.65), "Steam Vent Reset Lever", "Close all four valves",
+            Vec3::new(0.65, 1.0, 0.65), "Bleed Lever", "Pull",
         ));
 
         // Conservatory 4 pipes + lever
@@ -269,52 +288,53 @@ impl WorldScene {
             let pz = 4.0 + (i as f32 - 1.5) * 1.95;
             self.interactables.push(Interactable::from_center(
                 InteractAction::CycleOrganPipe(i), Vec3::new(33.2, 5.55, pz),
-                Vec3::new(0.75, 1.1, 0.8), format!("Organ Pipe {}", ["I", "II", "III", "IV"][i]), "Cycle note",
+                Vec3::new(0.75, 1.1, 0.8), format!("Organ Stop {}", ["I", "II", "III", "IV"][i]), "Shift",
             ));
         }
         // Relocated Antique Brass Phonograph in Central Clockwork Plaza
         self.interactables.push(Interactable::from_center(
             InteractAction::PlayPhonograph, Vec3::new(5.8, 5.25, -2.0),
-            Vec3::new(0.85, 1.2, 0.85), "Antique Brass Phonograph", "Wind wax cylinder to hear Clara's cadence",
+            Vec3::new(0.85, 1.2, 0.85), "Brass Phonograph", "Wind crank",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::TestOrganChord, Vec3::new(31.4, 5.25, 8.6),
-            Vec3::new(0.7, 1.1, 0.7), "Sound the Organ Lever", "Play pipes & test harmony",
+            Vec3::new(0.7, 1.1, 0.7), "Organ Lever", "Pull",
         ));
 
         // Observatory 3 crank wheels + align lever (console rotated PI/4 at (-18.8, 6.55, -18.8))
         let console_pos = Vec3::new(-18.8, 6.55, -18.8);
         let console_rot = Quat::from_rotation_y(FRAC_PI_4);
+        let wheel_names = ["Outer Brass Wheel", "Middle Brass Wheel", "Inner Brass Wheel"];
         for i in 0..3 {
             let local = Vec3::new((i as f32 - 1.0) * 1.6, 1.1, 0.68);
             let wp = console_pos + console_rot * local;
             self.interactables.push(Interactable::from_center(
                 InteractAction::RotateAstrolabe(i), wp,
-                Vec3::new(0.68, 0.78, 0.68), ASTROLABE_NAMES[i], "Rotate +45 deg clockwise",
+                Vec3::new(0.68, 0.78, 0.68), wheel_names[i], "Turn",
             ));
         }
         let lever_wp = console_pos + console_rot * Vec3::new(2.4, 1.35, 0.42);
         self.interactables.push(Interactable::from_center(
             InteractAction::AlignAstrolabe, lever_wp,
-            Vec3::new(0.62, 0.9, 0.62), "Align Lenses Lever", "Engage starlight beam",
+            Vec3::new(0.62, 0.9, 0.62), "Dome Lever", "Pull",
         ));
 
         // Lookout Brass Spyglass
         self.interactables.push(Interactable::from_center(
             InteractAction::OpenSpyglass, Vec3::new(18.4, 6.75, -21.2),
-            Vec3::new(0.7, 1.0, 0.7), "Brass Celestial Spyglass", "Observe conjunction",
+            Vec3::new(0.7, 1.0, 0.7), "Brass Spyglass", "Look through",
         ));
 
         // Master Ignition Lever
         self.interactables.push(Interactable::from_center(
             InteractAction::PullMasterIgnition, Vec3::new(0.0, 5.3, -12.6),
-            Vec3::new(1.3, 1.2, 0.9), "Master Ignition Lever", "Lower drawbridge when 3 conduits glow",
+            Vec3::new(1.3, 1.2, 0.9), "Bridge Lever", "Pull",
         ));
 
         // Linking Engine
         self.interactables.push(Interactable::from_center(
             InteractAction::ActivateLinkingEngine, Vec3::new(0.0, 7.2, -42.0),
-            Vec3::new(2.0, 2.4, 2.0), "Aetherium Linking Engine", "Awaken the Clockwork Isle",
+            Vec3::new(2.0, 2.4, 2.0), "Aetherium Core", "Engage",
         ));
     }
 
@@ -323,44 +343,59 @@ impl WorldScene {
             match item.action {
                 InteractAction::ToggleValve(i) => {
                     let open = state.foundry_valves[i];
-                    let tally = GameState::valve_tally_str(state.foundry_valve_deltas[i]);
-                    item.label = format!("{} ({})", VALVE_NAMES[i].0, if open { "OPEN" } else { "CLOSED" });
-                    item.hint = format!("{} - Press to {}", tally, if open { "close" } else { "open" });
+                    item.label = format!("Iron Valve {} ({})", ["I", "II", "III", "IV"][i], if open { "Open" } else { "Closed" });
+                    item.hint = "Turn".into();
                 }
                 InteractAction::CycleOrganPipe(i) => {
-                    let note = ORGAN_NOTES[state.organ_stops[i]].0;
-                    item.label = format!("Organ Pipe {} ({})", ["I", "II", "III", "IV"][i], note);
+                    item.label = format!("Organ Stop {}", ["I", "II", "III", "IV"][i]);
+                    item.hint = "Shift".into();
                 }
                 InteractAction::RotateAstrolabe(i) => {
-                    let dir = COMPASS_LABELS[state.astrolabe_steps[i] % 8];
-                    item.label = format!("Turn {} ({})", ASTROLABE_NAMES[i], dir);
+                    item.label = ["Outer Brass Wheel", "Middle Brass Wheel", "Inner Brass Wheel"][i].into();
+                    item.hint = "Turn".into();
                 }
                 InteractAction::CycleChronoHour => {
-                    item.label = format!("Chronometer Hour ({})", state.chrono_hour);
-                    item.hint = "Advance watch hour (+1)".into();
+                    item.label = "Brass Hour Wheel".into();
+                    item.hint = "Turn".into();
                 }
                 InteractAction::CycleChronoQuarter => {
-                    item.label = format!("Chronometer Quarter (:{})", CHRONO_QUARTERS[state.chrono_quarter.min(3)]);
-                    item.hint = "Advance minute dial (+15m)".into();
+                    item.label = "Brass Minute Wheel".into();
+                    item.hint = "Turn".into();
                 }
                 InteractAction::CycleChronoTide => {
-                    item.label = format!("Chronometer Tide ({})", CHRONO_TIDES[state.chrono_tide.min(3)].0);
-                    item.hint = "Cycle moon tide phase".into();
+                    item.label = "Tide Wheel".into();
+                    item.hint = "Turn".into();
                 }
                 InteractAction::CycleVaultSeal(slot) => {
-                    let sym = CONDUIT_SYMBOLS[state.vault_seals[slot].min(3)].0;
-                    item.label = format!("Vault Seal {} ({})", ["I", "II", "III", "IV"][slot.min(3)], sym);
+                    item.label = format!("Vault Resonator {}", ["I", "II", "III", "IV"][slot.min(3)]);
                     item.hint = if state.vault_unlocked {
-                        "Seal unlocked".into()
+                        "Unsealed".into()
                     } else {
-                        "Match Orrery beacon seal order".into()
+                        "Turn".into()
+                    };
+                }
+                InteractAction::CycleYuleDial(slot) => {
+                    if state.yule_solved {
+                        let pat_name = YULE_PATTERNS[state.yule_pattern.min(4)].0;
+                        item.label = format!("Solstice Prism {} — {pat_name}", ["I", "II", "III", "IV"][slot.min(3)]);
+                        item.hint = "Shift lights".into();
+                    } else {
+                        item.label = format!("Glass Prism {}", ["I", "II", "III", "IV"][slot.min(3)]);
+                        item.hint = "Turn".into();
+                    }
+                }
+                InteractAction::InspectYuleBox => {
+                    item.hint = if state.yule_solved {
+                        "Open".into()
+                    } else {
+                        "Examine".into()
                     };
                 }
                 InteractAction::ActivateLinkingEngine => {
                     item.hint = if state.vault_unlocked {
-                        "Awaken the Clockwork Isle".into()
+                        "Engage".into()
                     } else {
-                        "Sealed — align 4 Vault Resonators".into()
+                        "Examine".into()
                     };
                 }
                 _ => {}
@@ -475,8 +510,8 @@ impl WorldScene {
             camera_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 1.0],
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, 0.0],
             sun_color: [1.0, 0.84, 0.64, 2.5 + dawn * 1.0],
-            sky_color: [0.42, 0.58, 0.86, 1.0],
-            ground_color: [0.21, 0.17, 0.13, 1.0],
+            sky_color: [0.40, 0.58, 0.90, 1.0],
+            ground_color: [0.23, 0.26, 0.34, 1.0],
             fog_color: [0.14 + dawn * 0.28, 0.18 + dawn * 0.22, 0.27 + dawn * 0.14, 1.0],
             params: [t, dawn, 0.0076, 1.06],
             pl_pos_range: pl_pos,
@@ -554,12 +589,12 @@ impl WorldScene {
         draws.push(DrawCmd::opaque(MeshId::Terrain, TexId::Turf, Mat4::IDENTITY).pbr(0.0, 0.94).terrain());
 
         // 2. Paved plateau decks with world-space TRIPLANAR mapping (zero UV stretching on round walls!)
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Cobble, tr(0.0, 3.82, 0.0, 27.4, 0.5, 27.4)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Cobble, tr(-32.0, 3.82, 4.0, 22.4, 0.5, 22.4)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Cobble, tr(32.0, 3.82, 4.0, 22.4, 0.5, 22.4)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(-22.0, 6.26, -22.0, 20.4, 0.6, 20.4)).uv_scale(0.28).pbr(0.05, 0.82).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(20.0, 5.26, -20.0, 18.0, 0.6, 18.0)).uv_scale(0.28).pbr(0.05, 0.82).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Cobble, tr(0.0, 3.78, -42.0, 21.6, 0.6, 21.6)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Cobble, tr(0.0, 3.82, 0.0, 27.4, 0.5, 27.4)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Cobble, tr(-32.0, 3.82, 4.0, 22.4, 0.5, 22.4)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Cobble, tr(32.0, 3.82, 4.0, 22.4, 0.5, 22.4)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Stone, tr(-22.0, 6.26, -22.0, 20.4, 0.6, 20.4)).uv_scale(0.28).pbr(0.05, 0.82).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Stone, tr(20.0, 5.26, -20.0, 18.0, 0.6, 18.0)).uv_scale(0.28).pbr(0.05, 0.82).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Cobble, tr(0.0, 3.78, -42.0, 21.6, 0.6, 21.6)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
 
         // Causeways & Overhead Riveted Copper Pipe Arches
         let mut push_causeway = |cx: f32, y: f32, cz: f32, len: f32, w: f32| {
@@ -700,13 +735,13 @@ impl WorldScene {
             draws.push(DrawCmd::opaque(MeshId::Boulder, TexId::CliffRock, trr(lh_x + ox, sy * 0.12 - 0.3, lh_z + oz, Quat::from_rotation_y(ry), sx, sy, sz)).uv_scale(0.30).pbr(0.02, 0.88).triplanar());
         }
         // Stepped stone foundation & tapered triplanar ashlar masonry tower
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(lh_x, 2.1, lh_z, 5.2, 2.8, 5.2)).uv_scale(0.36).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(lh_x, 5.5, lh_z, 4.1, 4.4, 4.1)).uv_scale(0.34).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(lh_x, 7.6, lh_z, 2.08, 0.72, 2.08)).pbr(0.84, 0.26));
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(lh_x, 9.8, lh_z, 3.3, 4.5, 3.3)).uv_scale(0.34).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Stone, tr(lh_x, 2.1, lh_z, 5.2, 2.8, 5.2)).uv_scale(0.36).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Stone, tr(lh_x, 5.5, lh_z, 4.1, 4.4, 4.1)).uv_scale(0.34).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, tr(lh_x, 7.6, lh_z, 2.08, 0.72, 2.08)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Stone, tr(lh_x, 9.8, lh_z, 3.3, 4.5, 3.3)).uv_scale(0.34).triplanar());
         // Brass gallery collar + railing posts + lantern room iron ribs
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(lh_x, 12.15, lh_z, 4.3, 0.42, 4.3)).pbr(0.84, 0.26));
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Iron, tr(lh_x, 12.95, lh_z, 2.12, 0.42, 2.12)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Brass, tr(lh_x, 12.15, lh_z, 4.3, 0.42, 4.3)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Iron, tr(lh_x, 12.95, lh_z, 2.12, 0.42, 2.12)).pbr(0.76, 0.34));
         for k in 0..8 {
             let ra = (k as f32 / 8.0) * TAU;
             draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(lh_x + ra.cos() * 2.05, 12.6, lh_z + ra.sin() * 2.05, 0.08, 0.85, 0.08)).pbr(0.76, 0.34));
@@ -818,14 +853,137 @@ impl WorldScene {
         draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(0.0, 6.1, 22.34, 3.92, 1.24, 0.14)).pbr(0.72, 0.38));
         draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignArch, tr(0.0, 6.1, 22.44, 3.8, 1.15, 1.0)).unlit());
 
+        // Festive Yule / Christmas helpers (twinkling jewel-tone bulbs & evergreen holly wreaths)
+        let bulb_cols: [[f32; 3]; 5] = [
+            [1.00, 0.02, 0.01], // Ruby
+            [0.01, 0.96, 0.08], // Emerald
+            [1.00, 0.50, 0.01], // Golden Amber
+            [0.02, 0.24, 1.00], // Sapphire
+            [0.96, 0.03, 0.66], // Berry Magenta
+        ];
+        let yule_pat = state.yule_pattern.min(4);
+        let yule_solved = state.yule_solved;
+        let yule_show_accent = |pos: Vec3, phase_i: f32| -> ([f32; 3], f32) {
+            match yule_pat {
+                0 => {
+                    let w = 0.5 + 0.5 * (pos.y * 0.9 - t * 2.6 + phase_i * 0.25).sin();
+                    let s1 = ((w - 0.25) / 0.50).clamp(0.0, 1.0);
+                    let s1 = s1 * s1 * (3.0 - 2.0 * s1);
+                    let c_a = [
+                        0.04 + (1.00 - 0.04) * s1,
+                        0.96 + (0.74 - 0.96) * s1,
+                        0.46 + (0.12 - 0.46) * s1,
+                    ];
+                    let cw = 0.5 + 0.5 * (pos.y * 0.75 - t * 2.1).cos();
+                    let s2 = ((cw - 0.55) / 0.45).clamp(0.0, 1.0);
+                    let s2 = s2 * s2 * (3.0 - 2.0 * s2);
+                    (
+                        [
+                            c_a[0] + (0.06 - c_a[0]) * s2,
+                            c_a[1] + (0.36 - c_a[1]) * s2,
+                            c_a[2] + (1.00 - c_a[2]) * s2,
+                        ],
+                        1.72 + 0.56 * w,
+                    )
+                }
+                1 => {
+                    let ch = (0.5 + 0.5 * (phase_i * 1.15 - t * 7.2).sin()).powi(4);
+                    (bulb_cols[(phase_i.abs() as usize) % 5], 0.72 + 1.62 * ch)
+                }
+                2 => {
+                    let col = match (phase_i.abs() as usize) % 3 {
+                        0 => [1.00, 0.02, 0.01],
+                        1 => [0.01, 0.96, 0.08],
+                        _ => [1.00, 0.62, 0.05],
+                    };
+                    let breath = 0.68 + 0.32 * (t * 2.2 + pos.y * 0.45).sin();
+                    (col, 1.85 * breath)
+                }
+                3 => {
+                    let col = match (phase_i.abs() as usize) % 3 {
+                        0 => [0.04, 0.30, 1.00],
+                        1 => [0.16, 0.88, 1.00],
+                        _ => [0.92, 0.96, 1.00],
+                    };
+                    let spk = (0.5 + 0.5 * (t * 5.6 + phase_i * 2.7).sin()).powi(5);
+                    (col, 1.25 + 0.98 * spk)
+                }
+                _ => {
+                    let r_plaza = pos.x.hypot(pos.z);
+                    let beat = (0.5 + 0.5 * (t * 4.4 - r_plaza * 0.22).sin()).powi(3);
+                    let flash = (0.5 + 0.5 * (t * 8.8 + phase_i).sin()).powi(4);
+                    let base = bulb_cols[(phase_i.abs() as usize) % 5];
+                    let bm = beat * 0.58;
+                    (
+                        [
+                            base[0] + (1.00 - base[0]) * bm,
+                            base[1] + (0.78 - base[1]) * bm,
+                            base[2] + (0.20 - base[2]) * bm,
+                        ],
+                        0.85 + 1.45 * beat.max(flash * 0.65),
+                    )
+                }
+            }
+        };
+        let push_fairy_bulb = |draws: &mut Vec<DrawCmd>, pos: Vec3, idx: usize, sz: f32| {
+            let (c, inten) = if yule_solved {
+                yule_show_accent(pos, idx as f32)
+            } else {
+                let c = bulb_cols[idx % 5];
+                let tw = 0.72 + 0.28 * (t * 2.6 + idx as f32 * 1.37).sin();
+                (c, 1.62 * tw)
+            };
+            draws.push(
+                DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(pos.x, pos.y, pos.z, sz, sz, sz))
+                    .color(c[0] * 0.16, c[1] * 0.16, c[2] * 0.16, 1.0)
+                    .emissive(c[0], c[1], c[2], inten)
+                    .unlit(),
+            );
+        };
+        let push_wreath = |draws: &mut Vec<DrawCmd>, pos: Vec3, rot: Quat, scale: f32, seed: usize| {
+            let wm = Mat4::from_rotation_translation(rot, pos);
+            draws.push(
+                DrawCmd::opaque(
+                    MeshId::Torus,
+                    TexId::Foliage,
+                    wm * Mat4::from_rotation_x(FRAC_PI_2) * Mat4::from_scale(Vec3::new(scale, scale * 1.75, scale)),
+                )
+                .pbr(0.0, 0.90)
+                .no_shadow(),
+            );
+            for b in 0..4 {
+                let ba = (b as f32 / 4.0) * TAU + 0.45 + seed as f32 * 0.35;
+                let bp = wm.transform_point3(Vec3::new(ba.cos() * scale, ba.sin() * scale, 0.11 * scale));
+                draws.push(
+                    DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(bp.x, bp.y, bp.z, 0.14 * scale, 0.14 * scale, 0.14 * scale))
+                        .color(0.95, 0.12, 0.12, 1.0)
+                        .emissive(0.95, 0.14, 0.12, 1.35)
+                        .unlit(),
+                );
+            }
+            // Crimson velvet ribbon bow at top
+            let bow_m = wm * Mat4::from_translation(Vec3::new(0.0, scale * 0.98, 0.12 * scale));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, bow_m * trr(-0.22 * scale, 0.04 * scale, 0.0, Quat::from_rotation_z(0.42), 0.38 * scale, 0.18 * scale, 0.12 * scale)).color(0.76, 0.08, 0.10, 1.0).pbr(0.12, 0.58).no_shadow());
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, bow_m * trr(0.22 * scale, 0.04 * scale, 0.0, Quat::from_rotation_z(-0.42), 0.38 * scale, 0.18 * scale, 0.12 * scale)).color(0.76, 0.08, 0.10, 1.0).pbr(0.12, 0.58).no_shadow());
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, bow_m * tr(0.0, 0.0, 0.04 * scale, 0.16 * scale, 0.16 * scale, 0.14 * scale)).color(0.84, 0.10, 0.12, 1.0).pbr(0.14, 0.54).no_shadow());
+        };
+
+        // Welcome Arch Christmas lights + twin column holly wreaths
+        for i in 0..15 {
+            let bx = -2.9 + (i as f32 / 14.0) * 5.8;
+            push_fairy_bulb(&mut draws, Vec3::new(bx, 5.82, 22.2), i, 0.125);
+        }
+        push_wreath(&mut draws, Vec3::new(-3.3, 4.35, 22.52), Quat::IDENTITY, 0.46, 0);
+        push_wreath(&mut draws, Vec3::new(3.3, 4.35, 22.52), Quat::IDENTITY, 0.46, 1);
+
         // 4. Central Clockwork Plaza: Grand Orrery Spire (stepped plinth, buttresses, planetary arms!)
         let mult = if state.awakened { 4.2 } else { 1.0 + state.conduits_lit_count() as f32 * 0.35 };
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(0.0, 4.30, 0.0, 7.6, 0.50, 7.6)).uv_scale(0.36).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(0.0, 4.78, 0.0, 6.2, 0.56, 6.2)).uv_scale(0.38).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(0.0, 5.20, 0.0, 4.8, 0.34, 4.8)).uv_scale(0.40).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(0.0, 5.36, 0.0, 2.45, 0.72, 2.45)).pbr(0.86, 0.22));
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(0.0, 4.56, 0.0, 3.82, 0.60, 3.82)).pbr(0.84, 0.26));
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(0.0, 8.55, 0.0, 2.6, 7.6, 2.6)).uv_scale(0.45).pbr(0.64, 0.36).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Stone, tr(0.0, 4.30, 0.0, 7.6, 0.50, 7.6)).uv_scale(0.36).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Stone, tr(0.0, 4.78, 0.0, 6.2, 0.56, 6.2)).uv_scale(0.38).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Stone, tr(0.0, 5.20, 0.0, 4.8, 0.34, 4.8)).uv_scale(0.40).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, tr(0.0, 5.36, 0.0, 2.45, 0.72, 2.45)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, tr(0.0, 4.56, 0.0, 3.82, 0.60, 3.82)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Copper, tr(0.0, 8.55, 0.0, 2.6, 7.6, 2.6)).uv_scale(0.45).pbr(0.64, 0.36).triplanar());
         // 2 seamless vertical crossed brass buttress arches anchoring the lower copper column cleanly below all gears
         for k in 0..2 {
             let ba = (k as f32) * FRAC_PI_2 + FRAC_PI_4;
@@ -835,8 +993,8 @@ impl WorldScene {
         draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(0.0, 12.34, 0.0, 1.34, 0.55, 1.34)).pbr(0.86, 0.22));
         draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Brass, tr(0.0, 12.60, 0.0, 2.52, 0.54, 2.52)).pbr(0.86, 0.22));
         draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(0.0, 13.42, 0.0, 0.22, 1.45, 0.22)).pbr(0.88, 0.20));
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(0.0, 14.85, 0.0, Quat::from_rotation_y(t * 0.45 * mult), 2.3, 2.3, 2.3)).pbr(0.84, 0.25));
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(0.0, 14.85, 0.0, Quat::from_rotation_x(-t * 0.6 * mult), 1.7, 1.7, 1.7)).pbr(0.84, 0.25));
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, trr(0.0, 14.85, 0.0, Quat::from_rotation_y(t * 0.45 * mult), 2.3, 2.3, 2.3)).pbr(0.84, 0.25));
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, trr(0.0, 14.85, 0.0, Quat::from_rotation_x(-t * 0.6 * mult), 1.7, 1.7, 1.7)).pbr(0.84, 0.25));
         push_prism(&mut draws, Vec3::new(0.0, 14.85, 0.0), 1.4, [1.0, 0.9, 0.62], 1.3, t * 0.9 * mult, None);
         // Revolving brass planetary Orrery arms (sapphire moon + ringed brass planet)
         let arm1_a = t * 0.55 * mult;
@@ -1314,21 +1472,35 @@ impl WorldScene {
             draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Brass, tr(lx, y + 4.16, lz, 0.56, 0.28, 0.56)).pbr(0.86, 0.24));
         }
 
-        // Sagging overhead catenary brass power cables linking plaza & causeways
-        for &(x1, z1, x2, z2, y) in &[
+        // Sagging overhead catenary brass power cables linking plaza & causeways + hanging fairy bulbs
+        for (ci, &(x1, z1, x2, z2, y)) in [
             (-3.1_f32, 34.0_f32, -3.1_f32, 25.0_f32, 5.2_f32),
             (3.1, 34.0, 3.1, 25.0, 5.2),
             (-9.5, 5.8, -17.25, 6.2, 8.2),
             (9.5, 5.8, 17.25, 6.2, 8.2),
-        ] {
+        ].iter().enumerate() {
             let span = (x2 - x1).hypot(z2 - z1);
             let yaw = -(z2 - z1).atan2(x2 - x1);
             draws.push(DrawCmd::opaque(MeshId::Catenary, TexId::Brass, trr((x1 + x2) * 0.5, y, (z1 + z2) * 0.5, Quat::from_rotation_y(yaw), span, span * 0.45, 1.0)).pbr(0.84, 0.28));
+            for bi in 0..13 {
+                let u = 0.08 + (bi as f32 / 12.0) * 0.84;
+                let px = x1 + (x2 - x1) * u;
+                let pz = z1 + (z2 - z1) * u;
+                let lx = u - 0.5;
+                let sag_y = 0.14 * (span * 0.45) * (1.0 - 4.0 * lx * lx);
+                push_fairy_bulb(&mut draws, Vec3::new(px, y - sag_y - 0.08, pz), ci * 13 + bi, 0.115);
+            }
         }
 
-        // Continuous ornamental Victorian brass balustrades on Central Plaza perimeter arcs
+        // Continuous ornamental Victorian brass balustrades on Central Plaza perimeter arcs + fairy lights
         let rail_arcs: &[&[f32]] = &[&[0.68, 0.92, 1.16], &[1.98, 2.22, 2.46]];
-        for arc in rail_arcs {
+        for (ai, arc) in rail_arcs.iter().enumerate() {
+            let a_start = arc[0];
+            let a_end = arc[arc.len() - 1];
+            for bi in 0..13 {
+                let ba = a_start + (a_end - a_start) * (bi as f32 / 12.0);
+                push_fairy_bulb(&mut draws, Vec3::new(ba.cos() * 13.0, 4.95, ba.sin() * 13.0), ai * 13 + bi + 1, 0.105);
+            }
             for (idx, &ang) in arc.iter().enumerate() {
                 let bx = ang.cos() * 13.0;
                 let bz = ang.sin() * 13.0;
@@ -1336,12 +1508,19 @@ impl WorldScene {
                 draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(bx, 5.02, bz, 0.22, 0.22, 0.22)).pbr(0.86, 0.22));
                 if idx + 1 < arc.len() {
                     let a2 = arc[idx + 1];
-                    let nx = a2.cos() * 13.0;
-                    let nz = a2.sin() * 13.0;
-                    let span = (nx - bx).hypot(nz - bz);
-                    let yaw = -(nz - bz).atan2(nx - bx);
-                    draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr((bx + nx) * 0.5, 4.86, (bz + nz) * 0.5, Quat::from_rotation_y(yaw), span, 0.08, 0.09)).pbr(0.86, 0.22));
-                    draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr((bx + nx) * 0.5, 4.50, (bz + nz) * 0.5, Quat::from_rotation_y(yaw), span, 0.06, 0.06)).pbr(0.76, 0.36));
+                    let subs = 3;
+                    for sub in 0..subs {
+                        let s0 = ang + (a2 - ang) * (sub as f32 / subs as f32);
+                        let s1 = ang + (a2 - ang) * ((sub + 1) as f32 / subs as f32);
+                        let sx0 = s0.cos() * 13.0;
+                        let sz0 = s0.sin() * 13.0;
+                        let sx1 = s1.cos() * 13.0;
+                        let sz1 = s1.sin() * 13.0;
+                        let span = (sx1 - sx0).hypot(sz1 - sz0) + 0.04;
+                        let yaw = -(sz1 - sz0).atan2(sx1 - sx0);
+                        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr((sx0 + sx1) * 0.5, 4.86, (sz0 + sz1) * 0.5, Quat::from_rotation_y(yaw), span, 0.08, 0.09)).pbr(0.86, 0.22));
+                        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr((sx0 + sx1) * 0.5, 4.50, (sz0 + sz1) * 0.5, Quat::from_rotation_y(yaw), span, 0.06, 0.06)).pbr(0.76, 0.36));
+                    }
                 }
             }
         }
@@ -1369,35 +1548,123 @@ impl WorldScene {
             draws.push(DrawCmd::opaque(MeshId::Boulder, TexId::CliffRock, trr(bx, y_min + sy * 0.16, bz, Quat::from_rotation_y(ry), sx, sy, sz)).uv_scale(0.32).pbr(0.02, 0.88).triplanar());
         }
 
-        // Realistic layered Coastal Spruce/Cedar Trees (root flare + 6 staggered feathery drooping bough whorls)
-        for &(tx, tz, sc) in &[
+        // CPU mirrors of shader `tree_wind_world` so star toppers & baubles stay locked to swaying trees
+        let tree_wind_world_cpu = |local_pos: Vec3, origin: Vec3, sc: f32, time: f32| -> Vec3 {
+            let (wx, wz) = (0.9255_f32, 0.3786_f32);
+            let (px, pz) = (-0.3786_f32, 0.9255_f32);
+            let tree_ph = origin.x * 0.13 + origin.z * 0.11;
+            let gust = 0.58 + 0.34 * (time * 0.85 - tree_ph).sin() + 0.18 * (time * 1.95 - tree_ph * 1.7 + 1.1).sin();
+            let h_t = (local_pos.y / 7.2).clamp(0.0, 1.0);
+            let r_w = (local_pos.x.hypot(local_pos.z) / 2.6).clamp(0.0, 1.0);
+            let trunk_bend = h_t * h_t * 0.15 * gust;
+            let trunk_cross = h_t * h_t * 0.055 * (time * 1.35 + tree_ph * 2.1).sin();
+            let az = local_pos.z.atan2(local_pos.x);
+            let bough_ph = tree_ph * 2.3 + az * 2.0 + local_pos.y * 1.15;
+            let bough_lat = r_w * (0.095 * (time * 2.35 + bough_ph).sin() * (0.65 + 0.55 * gust));
+            let bough_bob = r_w * (0.075 * (time * 2.65 + bough_ph * 1.2).cos() * (0.60 + 0.55 * gust));
+            Vec3::new(
+                wx * trunk_bend + px * (trunk_cross + bough_lat),
+                bough_bob,
+                wz * trunk_bend + pz * (trunk_cross + bough_lat),
+            ) * sc
+        };
+        let tree_tip_wind = |local_y: f32, origin: Vec3, sc: f32, time: f32| -> Vec3 {
+            tree_wind_world_cpu(Vec3::new(0.0, local_y, 0.0), origin, sc, time)
+        };
+
+        // Photorealistic 14-whorl 3-level branching Coastal Spruce Trees (furrowed bark, cones, ~83K 3D needles, 3-tier LOD!)
+        let tree_species: [([f32; 3], f32, f32); 3] = [
+            ([0.82, 1.04, 0.86], 0.96, 1.08), // Tall coastal Sitka spruce
+            ([0.74, 0.98, 1.06], 1.04, 0.96), // Silvery-blue spruce
+            ([0.66, 0.88, 0.72], 1.08, 1.14), // Lush dark Douglas fir
+        ];
+        for (ti, &(tx, tz, sc)) in [
             (-13.5_f32, 11.5_f32, 1.15_f32), (12.8, 10.2, 1.0), (-26.5, -9.5, 1.25), (26.0, -10.5, 1.1),
             (-36.5, -6.5, 1.3), (38.0, 13.5, 1.2), (-16.0, -32.5, 1.25), (16.5, -31.5, 1.15),
             (-9.5, -49.0, 1.35), (9.8, -48.0, 1.1), (-40.5, 11.5, 1.05), (40.5, -3.5, 1.2),
-        ] {
+        ].iter().enumerate() {
             let y = get_terrain_height(tx, tz, false).max(0.2);
-            draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Wood, tr(tx, y + 0.65 * sc, tz, 0.92 * sc, 1.6 * sc, 0.92 * sc)).pbr(0.0, 0.92));
-            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Wood, tr(tx, y + 2.4 * sc, tz, 0.42 * sc, 4.8 * sc, 0.42 * sc)).pbr(0.0, 0.90));
-            for (tier, &(dy, rad, ht, rot_y, tint)) in [
-                (2.2_f32, 4.1_f32, 2.0_f32, 0.0_f32, 0.62_f32),
-                (3.1, 3.6, 1.9, 0.62, 0.70),
-                (4.0, 3.0, 1.8, 1.38, 0.78),
-                (4.85, 2.45, 1.75, 2.15, 0.86),
-                (5.65, 1.85, 1.65, 2.92, 0.94),
-                (6.45, 1.20, 1.65, 3.74, 1.02),
-            ].iter().enumerate() {
-                let sway = (t * 0.7 + tx * 0.2 + tier as f32).sin() * 0.022;
-                draws.push(
-                    DrawCmd::opaque(
-                        MeshId::PineCanopy,
-                        TexId::Foliage,
-                        trr(tx, y + dy * sc, tz, Quat::from_rotation_y(rot_y + tx * 0.37) * Quat::from_rotation_z(sway), rad * sc, ht * sc, rad * sc),
-                    )
-                    .color(tint * 0.92, tint * 1.04, tint * 1.02, 1.0)
-                    .uv_scale(2.5)
-                    .pbr(0.0, 0.92),
-                );
-            }
+            let origin = Vec3::new(tx, y, tz);
+            let (sp_col, sp_xz, sp_y) = tree_species[ti % 3];
+            let var_j = ((ti as f32 * 1.73).sin()) * 0.04;
+            let sc_xz = sc * (sp_xz + var_j);
+            let sc_y = sc * (sp_y - var_j * 0.8);
+            let gm = trr(tx, y, tz, Quat::from_rotation_y(tx * 0.37), sc_xz, sc_y, sc_xz);
+            draws.push(
+                DrawCmd::opaque(MeshId::SpruceTrunk, TexId::PineBark, gm)
+                    .color(1.0, 1.0, 1.0, 1.0)
+                    .pbr(0.0, 0.94)
+                    .tree_sway(),
+            );
+            let foliage_cmd = DrawCmd::opaque(MeshId::SpruceFoliage, TexId::PineFrond, gm)
+                .color(sp_col[0], sp_col[1], sp_col[2], 1.0)
+                .pbr(0.0, 0.58)
+                .foliage();
+            let foliage_cmd = if yule_solved {
+                foliage_cmd.emissive(0.0, 0.0, 0.0, 1.0 + yule_pat as f32)
+            } else {
+                foliage_cmd
+            };
+            draws.push(foliage_cmd);
+            let d2 = (origin - cam_pos).length_squared();
+            let needle_mesh = if d2 < 19.0 * 19.0 {
+                MeshId::SpruceNeedles
+            } else if d2 < 42.0 * 42.0 {
+                MeshId::SpruceNeedlesMid
+            } else {
+                MeshId::SpruceNeedlesLo
+            };
+            let needle_cmd = DrawCmd::opaque(needle_mesh, TexId::White, gm)
+                .color(sp_col[0], sp_col[1], sp_col[2], 1.0)
+                .needle_hair();
+            let needle_cmd = if yule_solved {
+                needle_cmd.emissive(0.0, 0.0, 0.0, 1.0 + yule_pat as f32)
+            } else {
+                needle_cmd
+            };
+            draws.push(needle_cmd);
+            draws.push(
+                DrawCmd::opaque(MeshId::TreeLightCord, TexId::White, gm)
+                    .color(0.05, 0.16, 0.07, 1.0)
+                    .pbr(0.08, 0.72)
+                    .no_shadow()
+                    .tree_sway(),
+            );
+            let bulb_cmd = DrawCmd::opaque(MeshId::TreeLightBulbs, TexId::White, gm)
+                .light_string(ti as f32 * 1.7);
+            let star_p = Vec3::new(tx, y + 7.54 * sc_y, tz) + tree_tip_wind(7.54, origin, sc_xz, t);
+            let (bulb_cmd, star_col, star_int, star_sc) = if yule_solved {
+                let (sc_col, sc_int) = yule_show_accent(star_p, ti as f32 * 2.3 + 0.5);
+                let pulse = ((sc_int - 0.85) / 1.5).clamp(0.0, 1.0);
+                (
+                    bulb_cmd.emissive(0.0, 0.0, 0.0, -(10.0 + yule_pat as f32)),
+                    sc_col,
+                    1.65 + pulse * 1.25,
+                    1.0 + pulse * 0.14,
+                )
+            } else if let Some((pulse_count, col_idx)) = state.sentinel_tree_signal(ti) {
+                let c = YULE_COLORS[col_idx].1;
+                let phase = ti as f32 * 1.7;
+                let cycle = ((t + phase * 0.37) / 6.2).rem_euclid(1.0) * 6.2;
+                let in_win = if cycle <= pulse_count as f32 * 0.88 { 1.0_f32 } else { 0.0_f32 };
+                let p_u = (cycle / 0.88).rem_euclid(1.0);
+                let pulse = in_win * (p_u.clamp(0.0, 1.0) * PI).sin().powf(1.8);
+                (
+                    bulb_cmd.emissive(c[0], c[1], c[2], pulse_count as f32),
+                    c,
+                    1.55 + pulse * 1.30,
+                    1.0 + pulse * 0.16,
+                )
+            } else {
+                (bulb_cmd, [1.0, 0.88, 0.42], 2.4, 1.0)
+            };
+            draws.push(bulb_cmd);
+            draws.push(
+                DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(star_p.x, star_p.y, star_p.z, Quat::from_rotation_y(t * 0.9 + ti as f32), 0.46 * sc * star_sc, 0.62 * sc * star_sc, 0.46 * sc * star_sc))
+                    .color(star_col[0] * 0.25, star_col[1] * 0.25, star_col[2] * 0.25, 1.0)
+                    .emissive(star_col[0], star_col[1], star_col[2], star_int)
+                    .unlit(),
+            );
         }
         // Low windswept coastal shrubs & heather bushes (placed off walkable paths)
         for &(sx, sz, rad, ht, ry, r_t, g_t, b_t) in &[
@@ -1442,7 +1709,7 @@ impl WorldScene {
             }
             draws.push(
                 DrawCmd::opaque(MeshId::PineCanopy, TexId::Foliage, trr(sx, y_min + ht * 0.14, sz, Quat::from_rotation_y(ry), rad, ht, rad))
-                    .color(r_t, g_t, b_t, 1.0)
+                    .color(r_t * 0.80, g_t * 1.12, b_t * 0.92, 1.0)
                     .uv_scale(2.0)
                     .pbr(0.0, 0.94),
             );
@@ -1497,8 +1764,8 @@ impl WorldScene {
             }
         }
         // Stone cornice, riveted brass crown ring & arched cast-iron skylight roof trusses
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Stone, tr(f_orig.x, f_orig.y + 6.45, f_orig.z, 9.05, 3.2, 9.05)).uv_scale(0.35).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(f_orig.x, f_orig.y + 6.72, f_orig.z, 9.12, 1.25, 9.12)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Stone, tr(f_orig.x, f_orig.y + 6.45, f_orig.z, 9.05, 3.2, 9.05)).uv_scale(0.35).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, tr(f_orig.x, f_orig.y + 6.72, f_orig.z, 9.12, 1.25, 9.12)).pbr(0.84, 0.26));
         for k in 0..4 {
             let ta = (k as f32 / 4.0) * PI;
             draws.push(DrawCmd::opaque(MeshId::TorusHalf, TexId::Iron, trr(f_orig.x, f_orig.y + 6.55, f_orig.z, Quat::from_rotation_y(ta), 9.0, 5.2, 9.0)).pbr(0.76, 0.34));
@@ -1510,9 +1777,9 @@ impl WorldScene {
         draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(f_orig.x + 8.82, f_orig.y + 6.2, f_orig.z, 0.16, 1.35, 4.92)).pbr(0.72, 0.38));
         draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignFoundry, trr(f_orig.x + 8.94, f_orig.y + 6.2, f_orig.z, Quat::from_rotation_y(FRAC_PI_2), 4.8, 1.25, 1.0)).unlit());
         // Smokestacks & boiler drum (triplanar eliminates vertical UV wrap seams!)
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(f_orig.x - 3.0, f_orig.y + 5.75, f_orig.z - 2.5, 1.5, 11.5, 1.5)).uv_scale(0.42).pbr(0.62, 0.38).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(f_orig.x - 5.0, f_orig.y + 6.1, f_orig.z + 2.5, 1.6, 12.2, 1.6)).uv_scale(0.42).pbr(0.62, 0.38).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, trr(f_orig.x - 4.6, f_orig.y + 2.8, f_orig.z, Quat::from_rotation_x(FRAC_PI_2), 4.2, 7.6, 4.2)).uv_scale(0.40).pbr(0.58, 0.42).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Copper, tr(f_orig.x - 3.0, f_orig.y + 5.75, f_orig.z - 2.5, 1.5, 11.5, 1.5)).uv_scale(0.42).pbr(0.62, 0.38).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Copper, tr(f_orig.x - 5.0, f_orig.y + 6.1, f_orig.z + 2.5, 1.6, 12.2, 1.6)).uv_scale(0.42).pbr(0.62, 0.38).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Copper, trr(f_orig.x - 4.6, f_orig.y + 2.8, f_orig.z, Quat::from_rotation_x(FRAC_PI_2), 4.2, 7.6, 4.2)).uv_scale(0.40).pbr(0.58, 0.42).triplanar());
         // Exposed overhead brass steam pipes lifted above header bar connecting boiler drum to the 3 gauges
         for i in 0..3 {
             let gz = f_orig.z + (i as f32 - 1.0) * 2.5;
@@ -1670,7 +1937,7 @@ impl WorldScene {
             let rib_a = (i as f32 / 8.0) * TAU;
             draws.push(DrawCmd::opaque(MeshId::TorusHalf, TexId::Copper, trr(c_orig.x, c_orig.y + 7.05, c_orig.z, Quat::from_rotation_y(rib_a), 8.8, 8.8, 8.8)).pbr(0.55, 0.42));
         }
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Copper, trr(c_orig.x, c_orig.y + 7.05, c_orig.z, Quat::IDENTITY, 8.8, 3.2, 8.8)).pbr(0.55, 0.42));
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Copper, trr(c_orig.x, c_orig.y + 7.05, c_orig.z, Quat::IDENTITY, 8.8, 3.2, 8.8)).pbr(0.55, 0.42));
         // Cupola crown ring & tall brass dome finial seated right at the apex of the 8 vertical dome ribs (y = 7.05 + 8.8 = 15.85)
         draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(c_orig.x, c_orig.y + 15.72, c_orig.z, 1.35, 1.2, 1.35)).pbr(0.86, 0.22));
         draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(c_orig.x, c_orig.y + 16.95, c_orig.z, 0.24, 2.5, 0.24)).pbr(0.86, 0.22));
@@ -1757,8 +2024,8 @@ impl WorldScene {
         draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Iron, tr(cw_p.x, cw_p.y, cw_p.z, 1.05, 1.05, 1.05)).pbr(0.76, 0.36));
         draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr(o_orig.x + 5.32, o_orig.y + 5.8, o_orig.z + 5.32, Quat::from_rotation_y(FRAC_PI_4), 4.92, 1.32, 0.16)).pbr(0.72, 0.38));
         draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignObservatory, trr(o_orig.x + 5.4, o_orig.y + 5.8, o_orig.z + 5.4, Quat::from_rotation_y(FRAC_PI_4), 4.8, 1.2, 1.0)).unlit());
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(o_orig.x, o_orig.y + 0.7, o_orig.z, 2.6, 1.4, 2.6)).uv_scale(0.45).triplanar());
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(o_orig.x, o_orig.y + 3.2, o_orig.z, 3.65, 1.6, 3.65)).pbr(0.84, 0.25));
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Stone, tr(o_orig.x, o_orig.y + 0.7, o_orig.z, 2.6, 1.4, 2.6)).uv_scale(0.45).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, tr(o_orig.x, o_orig.y + 3.2, o_orig.z, 3.65, 1.6, 3.65)).pbr(0.84, 0.25));
         // Cardinal compass markers facing player billboarded toward camera
         for (tex, ang) in [(TexId::CompassN, 0.0_f32), (TexId::CompassE, FRAC_PI_2), (TexId::CompassS, PI), (TexId::CompassW, -FRAC_PI_2)] {
             let mp = Vec3::new(o_orig.x + ang.sin() * 3.9, o_orig.y + 3.72, o_orig.z - ang.cos() * 3.9);
@@ -1770,7 +2037,7 @@ impl WorldScene {
         for (i, (rad, col)) in ring_defs.iter().enumerate() {
             let ry = o_orig.y + 3.2 + (i as f32 - 1.0) * 0.18;
             let rot = Quat::from_rotation_y(self.ring_angles[i]);
-            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(o_orig.x, ry, o_orig.z, rot, *rad, 1.2, *rad)).pbr(0.84, 0.25));
+            draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, trr(o_orig.x, ry, o_orig.z, rot, *rad, 1.2, *rad)).pbr(0.84, 0.25));
             let lp = Vec3::new(o_orig.x, ry, o_orig.z) + rot * Vec3::new(0.0, 0.0, -*rad);
             draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(lp.x, lp.y, lp.z, 0.64, 0.64, 0.64)).color(col[0], col[1], col[2], 1.0).emissive(col[0], col[1], col[2], 1.4));
         }
@@ -1864,8 +2131,8 @@ impl WorldScene {
             let ra = (i as f32 / 8.0) * TAU;
             draws.push(DrawCmd::opaque(MeshId::TorusHalf, TexId::Brass, trr(s_orig.x, s_orig.y + 9.2, s_orig.z, Quat::from_rotation_y(ra), 8.2, 8.2, 8.2)).pbr(0.84, 0.24));
         }
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(s_orig.x, s_orig.y + 9.2, s_orig.z, 8.2, 3.8, 8.2)).pbr(0.84, 0.25));
-        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(s_orig.x, s_orig.y + 0.3, s_orig.z, 7.2, 0.6, 7.2)).pbr(0.82, 0.28));
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, tr(s_orig.x, s_orig.y + 9.2, s_orig.z, 8.2, 3.8, 8.2)).pbr(0.84, 0.25));
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Brass, tr(s_orig.x, s_orig.y + 0.3, s_orig.z, 7.2, 0.6, 7.2)).pbr(0.82, 0.28));
         draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(s_orig.x, s_orig.y + 8.2, s_orig.z + 7.49, 4.92, 1.26, 0.16)).pbr(0.72, 0.38));
         draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignSanctum, tr(s_orig.x, s_orig.y + 8.2, s_orig.z + 7.6, 4.8, 1.15, 1.0)).unlit());
 
@@ -1895,8 +2162,8 @@ impl WorldScene {
         let es = if state.awakened { 3.8 } else { 0.7 };
         let ey = s_orig.y + 3.5 + (t * if state.awakened { 3.4 } else { 1.4 }).sin() * 0.22;
         draws.push(DrawCmd::opaque(MeshId::Gear16, TexId::Brass, trr(s_orig.x, ey, s_orig.z, Quat::from_rotation_z(t * 0.6 * es), 2.5, 2.5, 1.6)).pbr(0.86, 0.22));
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Copper, trr(s_orig.x, ey, s_orig.z, Quat::from_rotation_x(t * 1.1 * es) * Quat::from_rotation_y(t * 0.5 * es), 1.75, 1.75, 1.75)).pbr(0.62, 0.38));
-        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(s_orig.x, ey, s_orig.z, Quat::from_rotation_y(-t * 1.4 * es), 1.2, 1.2, 1.2)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Copper, trr(s_orig.x, ey, s_orig.z, Quat::from_rotation_x(t * 1.1 * es) * Quat::from_rotation_y(t * 0.5 * es), 1.75, 1.75, 1.75)).pbr(0.62, 0.38));
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, trr(s_orig.x, ey, s_orig.z, Quat::from_rotation_y(-t * 1.4 * es), 1.2, 1.2, 1.2)).pbr(0.86, 0.22));
         push_prism(&mut draws, Vec3::new(s_orig.x, ey, s_orig.z), 1.65, [1.0, 0.94, 0.72], if state.awakened { 3.2 } else { 1.5 }, t * 1.6 * es, Some(InteractAction::ActivateLinkingEngine));
 
         if !state.vault_unlocked {
@@ -1921,37 +2188,37 @@ impl WorldScene {
             }
         }
 
-        // 9. Animated Energy Pulse Orbs gliding piecewise along rerouted conduit paths
-        let f_way: &[Vec3] = &[
+        // 9. Animated Energy Pulse Orbs gliding piecewise along curved conduit paths
+        let f_way = crate::geometry::smooth_polyline(&[
             Vec3::new(-28.0, 4.35, 6.18),
             Vec3::new(-10.2, 4.35, 6.18),
             Vec3::new(-6.8, 4.35, 4.2),
             Vec3::new(-3.2, 4.45, 1.5),
-        ];
-        let c_way: &[Vec3] = &[
+        ], 2);
+        let c_way = crate::geometry::smooth_polyline(&[
             Vec3::new(28.0, 4.35, 6.18),
             Vec3::new(10.2, 4.35, 6.18),
             Vec3::new(6.8, 4.35, 4.2),
             Vec3::new(3.2, 4.45, 1.5),
-        ];
-        let o_way: &[Vec3] = &[
+        ], 2);
+        let o_way = crate::geometry::smooth_polyline(&[
             Vec3::new(-18.8, 6.85, -18.8),
             Vec3::new(-18.4, 6.68, -14.2),
             Vec3::new(-14.4, 5.42, -10.0),
             Vec3::new(-10.8, 4.35, -6.2),
             Vec3::new(-6.8, 4.32, -4.4),
             Vec3::new(-2.0, 4.45, -2.8),
-        ];
-        let ch_way: &[Vec3] = &[
+        ], 2);
+        let ch_way: Vec<Vec3> = vec![
             Vec3::new(6.8, 4.55, 8.8),
             Vec3::new(5.8, 4.55, 2.6),
             Vec3::new(2.0, 4.55, -2.8),
         ];
         let conduits_pulse = [
-            (state.foundry_solved, f_way, [1.0, 0.72, 0.30]),
-            (state.conservatory_solved, c_way, [0.23, 0.88, 0.64]),
-            (state.observatory_solved, o_way, [0.36, 0.70, 1.0]),
-            (state.chrono_solved, ch_way, [0.76, 0.48, 1.0]),
+            (state.foundry_solved, f_way.as_slice(), [1.0, 0.72, 0.30]),
+            (state.conservatory_solved, c_way.as_slice(), [0.23, 0.88, 0.64]),
+            (state.observatory_solved, o_way.as_slice(), [0.36, 0.70, 1.0]),
+            (state.chrono_solved, ch_way.as_slice(), [0.76, 0.48, 1.0]),
         ];
         for (lit, pts, col) in conduits_pulse {
             if !lit { continue; }
@@ -2162,6 +2429,203 @@ impl WorldScene {
             let msz = 0.17 + (kf * 3.1).sin().abs() * 0.09;
             draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(mx, my, mz, Quat::from_rotation_y(fc), msz, msz, 1.0)).color(1.0, 0.80, 0.36, 0.42).emissive(1.0, 0.78, 0.32, 1.35).unlit().translucent());
         }
+
+        // 11. Yule / Christmas Landmark Decorations across the Clockwork Isle
+        // Pavilion Entrance Evergreen Holly Wreaths
+        push_wreath(&mut draws, Vec3::new(-23.0, 11.55, 4.0), Quat::from_rotation_y(FRAC_PI_2), 0.68, 2);
+        push_wreath(&mut draws, Vec3::new(23.1, 11.55, 4.0), Quat::from_rotation_y(-FRAC_PI_2), 0.68, 3);
+        push_wreath(&mut draws, Vec3::new(-16.5, 11.1, -16.5), Quat::from_rotation_y(FRAC_PI_4), 0.64, 4);
+        push_wreath(&mut draws, Vec3::new(0.0, 10.9, -34.3), Quat::IDENTITY, 0.66, 5);
+
+        // Grand Clockwork Yule Tree in Central Plaza (-8.4, 4.05, -2.4)
+        let yt = Vec3::new(-8.4, 4.05, -2.4);
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(yt.x, yt.y + 0.28, yt.z, 2.75, 0.56, 2.75)).uv_scale(0.5).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(yt.x, yt.y + 0.55, yt.z, 1.40, 0.46, 1.40)).pbr(0.86, 0.22));
+        let yt_sc = 0.82_f32;
+        let yt_base = Vec3::new(yt.x, yt.y + 0.12, yt.z);
+        let yt_gm = tr(yt_base.x, yt_base.y, yt_base.z, yt_sc, yt_sc, yt_sc);
+        draws.push(
+            DrawCmd::opaque(MeshId::SpruceTrunk, TexId::PineBark, yt_gm)
+                .color(1.0, 1.0, 1.0, 1.0)
+                .pbr(0.0, 0.94)
+                .tree_sway(),
+        );
+        let yt_foliage = DrawCmd::opaque(MeshId::SpruceFoliage, TexId::PineFrond, yt_gm)
+            .color(0.84, 1.08, 0.88, 1.0)
+            .pbr(0.0, 0.56)
+            .foliage();
+        let yt_foliage = if yule_solved {
+            yt_foliage.emissive(0.0, 0.0, 0.0, 1.0 + yule_pat as f32)
+        } else {
+            yt_foliage
+        };
+        draws.push(yt_foliage);
+        let yt_d2 = (yt_base - cam_pos).length_squared();
+        let yt_needle_mesh = if yt_d2 < 19.0 * 19.0 {
+            MeshId::SpruceNeedles
+        } else if yt_d2 < 42.0 * 42.0 {
+            MeshId::SpruceNeedlesMid
+        } else {
+            MeshId::SpruceNeedlesLo
+        };
+        let yt_needles = DrawCmd::opaque(yt_needle_mesh, TexId::White, yt_gm)
+            .color(0.84, 1.08, 0.88, 1.0)
+            .needle_hair();
+        let yt_needles = if yule_solved {
+            yt_needles.emissive(0.0, 0.0, 0.0, 1.0 + yule_pat as f32)
+        } else {
+            yt_needles
+        };
+        draws.push(yt_needles);
+        let bauble_cols: [[f32; 3]; 3] = [
+            [0.86, 0.12, 0.14], // Glossy crimson
+            [0.95, 0.74, 0.22], // Burnished gold
+            [0.82, 0.44, 0.22], // Victorian copper
+        ];
+        for (wi, &(whorl, count)) in [(0usize, 4u32), (1, 3), (3, 3), (6, 2), (8, 2), (11, 1)].iter().enumerate() {
+            let n_boughs = crate::geometry::SPRUCE_WHORLS[whorl].1;
+            for oi in 0..count {
+                let bi = ((oi * n_boughs) / count + wi as u32) % n_boughs;
+                let local_bp = crate::geometry::spruce_bough_point(whorl, bi, 0.88);
+                let bp = yt_base + local_bp * yt_sc - Vec3::Y * 0.12 + tree_wind_world_cpu(local_bp, yt_base, yt_sc, t);
+                let bc = bauble_cols[(wi * 3 + oi as usize) % 3];
+                draws.push(
+                    DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(bp.x, bp.y, bp.z, 0.20, 0.20, 0.20))
+                        .color(bc[0], bc[1], bc[2], 1.0)
+                        .pbr(0.88, 0.16)
+                        .no_shadow(),
+                );
+            }
+        }
+        draws.push(
+            DrawCmd::opaque(MeshId::TreeLightCord, TexId::White, yt_gm)
+                .color(0.05, 0.16, 0.07, 1.0)
+                .pbr(0.08, 0.72)
+                .no_shadow()
+                .tree_sway(),
+        );
+        let yt_bulbs = DrawCmd::opaque(MeshId::TreeLightBulbs, TexId::White, yt_gm)
+            .light_string(9.3);
+        let yt_bulbs = if yule_solved {
+            yt_bulbs.emissive(0.0, 0.0, 0.0, -(10.0 + yule_pat as f32))
+        } else {
+            yt_bulbs
+                .color(
+                    state.yule_dials[0] as f32,
+                    state.yule_dials[1] as f32,
+                    state.yule_dials[2] as f32,
+                    state.yule_dials[3] as f32,
+                )
+                .emissive(0.0, 0.0, 0.0, -2.0)
+        };
+        draws.push(yt_bulbs);
+        // Rotating brass clockwork halo gear + golden star topper (accelerates when solstice harmony awakens!)
+        let yt_spin = if yule_solved { 2.4 } else { 1.0 };
+        let yt_top = Vec3::new(yt.x, yt.y + 6.38, yt.z) + tree_tip_wind(7.63, yt_base, yt_sc, t);
+        let (yt_star_col, yt_star_int) = if yule_solved {
+            let (sc_c, sc_i) = yule_show_accent(yt_top, 3.0);
+            (sc_c, 2.2 + sc_i * 0.72)
+        } else {
+            ([1.0, 0.88, 0.42], 2.6)
+        };
+        draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, trr(yt_top.x, yt_top.y, yt_top.z, Quat::from_rotation_z(t * 0.7 * yt_spin), 0.72, 0.72, 0.26)).pbr(0.88, 0.20).no_shadow());
+        draws.push(
+            DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(yt_top.x, yt_top.y, yt_top.z, Quat::from_rotation_y(t * 1.1 * yt_spin), 0.56, 0.72, 0.56))
+                .color(yt_star_col[0] * 0.35 + 0.15, yt_star_col[1] * 0.35 + 0.15, yt_star_col[2] * 0.35 + 0.15, 1.0)
+                .emissive(yt_star_col[0], yt_star_col[1], yt_star_col[2], yt_star_int)
+                .unlit(),
+        );
+        if yule_solved {
+            let beam_h = 18.0_f32;
+            draws.push(
+                DrawCmd::opaque(MeshId::OpenCone, TexId::White, trr(yt_top.x, yt_top.y + beam_h * 0.5, yt_top.z, Quat::from_rotation_x(PI), 1.9, beam_h, 1.9))
+                    .color(yt_star_col[0] * 0.65 + 0.28, yt_star_col[1] * 0.65 + 0.28, yt_star_col[2] * 0.65 + 0.28, 0.16 + 0.04 * (t * 2.2).sin())
+                    .emissive(yt_star_col[0], yt_star_col[1], yt_star_col[2], 1.35)
+                    .volumetric(),
+            );
+        }
+        // 4 Brass Solstice Prism Pedestals around the planter rim (slot I..IV denoted by 1..4 tiny brass pips)
+        for (slot, &ang) in [-0.35_f32, 0.35, 1.05, 1.75].iter().enumerate() {
+            let px = yt.x + ang.cos() * 1.52;
+            let pz = yt.z + ang.sin() * 1.52;
+            let c = YULE_COLORS[state.yule_dials[slot].min(4)].1;
+            let out_dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(px, yt.y + 0.40, pz, 0.22, 0.80, 0.22)).pbr(0.86, 0.22).no_shadow());
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(px, yt.y + 0.80, pz, 0.14, 0.26, 0.14)).pbr(0.88, 0.20).no_shadow());
+            for pip in 0..=slot {
+                let perp = Vec3::new(-out_dir.z, 0.0, out_dir.x);
+                let off = (pip as f32 - slot as f32 * 0.5) * 0.06;
+                let pp = Vec3::new(px, yt.y + 0.66, pz) + out_dir * 0.12 + perp * off;
+                draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::Brass, tr(pp.x, pp.y, pp.z, 0.042, 0.042, 0.042)).pbr(0.90, 0.18).no_shadow());
+            }
+            let bob = (t * 2.1 + slot as f32 * 1.3).sin() * 0.035;
+            let cry_int = if state.yule_solved { 2.15 } else { 1.75 };
+            draws.push(
+                DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(px, yt.y + 1.04 + bob, pz, Quat::from_rotation_y(t * 1.2 + slot as f32), 0.16, 0.24, 0.16))
+                    .color(c[0] * 0.22, c[1] * 0.22, c[2] * 0.22, 1.0)
+                    .emissive(c[0], c[1], c[2], cry_int)
+                    .unlit(),
+            );
+        }
+        // Clara's Clockwork Keepsake Box (replaces the old (1.42, 1.05) present cleanly)
+        let bx = yt.x + 1.48;
+        let bz = yt.z + 1.12;
+        let bm = Mat4::from_rotation_translation(Quat::from_rotation_y(-0.62), Vec3::new(bx, yt.y, bz));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, bm * tr(0.0, 0.16, 0.0, 0.52, 0.32, 0.40)).color(0.42, 0.20, 0.11, 1.0).pbr(0.08, 0.56).no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, bm * tr(0.0, 0.16, 0.205, 0.12, 0.14, 0.03)).pbr(0.88, 0.20).no_shadow());
+        let lid_ang = if state.yule_solved { -95.0_f32.to_radians() } else { 0.0 };
+        let lid_m = bm * Mat4::from_translation(Vec3::new(0.0, 0.32, -0.20)) * Mat4::from_rotation_x(lid_ang);
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, lid_m * tr(0.0, 0.04, 0.20, 0.54, 0.08, 0.42)).color(0.48, 0.24, 0.13, 1.0).pbr(0.10, 0.52).no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, lid_m * tr(0.0, 0.085, 0.20, 0.55, 0.025, 0.06)).pbr(0.88, 0.20).no_shadow());
+        if state.yule_solved {
+            let p_bob = (t * 2.4).sin() * 0.04;
+            draws.push(DrawCmd::opaque(MeshId::Plane, TexId::White, bm * trr(0.0, 0.34, 0.0, Quat::from_rotation_x(-FRAC_PI_2), 0.28, 0.20, 1.0)).color(0.92, 0.86, 0.72, 1.0).pbr(0.0, 0.85).no_shadow());
+            draws.push(
+                DrawCmd::opaque(MeshId::Octahedron, TexId::White, bm * trr(0.0, 0.52 + p_bob, 0.0, Quat::from_rotation_y(t * 2.1), 0.14, 0.20, 0.14))
+                    .color(1.0, 0.90, 0.54, 1.0)
+                    .emissive(1.0, 0.82, 0.38, 2.2)
+                    .unlit(),
+            );
+        }
+        // 4 wrapped Victorian presents around the Yule Tree base
+        for (px, pz, sx, sy, sz, ry, col) in [
+            (-1.55_f32, 0.95_f32, 0.58_f32, 0.46_f32, 0.52_f32, 0.25_f32, [0.76, 0.12, 0.14]),
+            (-1.15, -1.35, 0.64, 0.42, 0.48, -0.40, [0.12, 0.52, 0.28]),
+            (1.38, -1.18, 0.62, 0.38, 0.58, -0.18, [0.68, 0.14, 0.22]),
+            (-0.12, 1.62, 0.52, 0.40, 0.46, 0.12, [0.16, 0.58, 0.44]),
+        ] {
+            let pm = Mat4::from_rotation_translation(Quat::from_rotation_y(ry), Vec3::new(yt.x + px, yt.y + sy * 0.5, yt.z + pz));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, pm * Mat4::from_scale(Vec3::new(sx, sy, sz))).color(col[0], col[1], col[2], 1.0).pbr(0.08, 0.58).no_shadow());
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, pm * Mat4::from_scale(Vec3::new(sx + 0.025, sy + 0.025, 0.07))).pbr(0.88, 0.20).no_shadow());
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, pm * Mat4::from_scale(Vec3::new(0.07, sy + 0.025, sz + 0.025))).pbr(0.88, 0.20).no_shadow());
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, pm * tr(0.0, sy * 0.52, 0.0, 0.13, 0.42, 0.13)).pbr(0.88, 0.20).no_shadow());
+        }
+
+        // Steampunk Clockwork Snowman beside the southern harbor approach (5.2, y, 20.6)
+        let sm_p = Vec3::new(5.2, get_terrain_height(5.2, 20.6, false), 20.6);
+        let sm_m = Mat4::from_rotation_translation(Quat::from_rotation_y(-0.32), sm_p);
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, sm_m * tr(0.0, 0.58, 0.0, 1.70, 1.56, 1.70)).color(0.92, 0.95, 1.0, 1.0).pbr(0.0, 0.74));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, sm_m * tr(0.0, 1.58, 0.0, 1.24, 1.18, 1.24)).color(0.94, 0.96, 1.0, 1.0).pbr(0.0, 0.72));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, sm_m * tr(0.0, 2.38, 0.0, 0.88, 0.86, 0.88)).color(0.95, 0.97, 1.0, 1.0).pbr(0.0, 0.70));
+        // Crimson scarf + trailing end
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::White, sm_m * tr(0.0, 2.02, 0.0, 0.44, 0.95, 0.44)).color(0.78, 0.10, 0.12, 1.0).pbr(0.04, 0.76).no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, sm_m * trr(0.28, 1.78, 0.44, Quat::from_rotation_x(-0.22) * Quat::from_rotation_z(-0.24), 0.18, 0.58, 0.08)).color(0.78, 0.10, 0.12, 1.0).pbr(0.04, 0.76).no_shadow());
+        // Carrot nose, dark iron eyes, brass monocle & 3 brass buttons
+        draws.push(DrawCmd::opaque(MeshId::Cone, TexId::White, sm_m * trr(0.0, 2.38, 0.56, Quat::from_rotation_x(FRAC_PI_2), 0.12, 0.42, 0.12)).color(0.96, 0.42, 0.10, 1.0).pbr(0.0, 0.68).no_shadow());
+        for ex in [-0.15_f32, 0.15] {
+            draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::Iron, sm_m * tr(ex, 2.50, 0.40, 0.09, 0.09, 0.09)).pbr(0.7, 0.3).no_shadow());
+        }
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, sm_m * trr(0.15, 2.50, 0.42, Quat::from_rotation_x(FRAC_PI_2), 0.085, 0.25, 0.085)).pbr(0.88, 0.20).no_shadow());
+        for by in [1.34_f32, 1.58, 1.82] {
+            draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::Brass, sm_m * tr(0.0, by, 0.60, 0.10, 0.10, 0.10)).pbr(0.88, 0.20).no_shadow());
+        }
+        // Brass top hat with crimson velvet hatband
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, sm_m * tr(0.0, 2.78, 0.0, 0.92, 0.08, 0.92)).pbr(0.86, 0.22).no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, sm_m * tr(0.0, 3.08, 0.0, 0.56, 0.58, 0.56)).pbr(0.86, 0.22).no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::White, sm_m * tr(0.0, 2.86, 0.0, 0.295, 0.52, 0.295)).color(0.78, 0.10, 0.12, 1.0).pbr(0.08, 0.65).no_shadow());
+
+        // Camera-wrapped 3D Falling Snowfield (1 single draw call for 750 snowflakes!)
+        draws.push(DrawCmd::snowfield(cam_pos));
 
         (frame, draws)
     }

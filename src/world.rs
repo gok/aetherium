@@ -275,6 +275,7 @@ mod tests {
         let mut astrolabe_targets = HashSet::new();
         let mut chrono_targets = HashSet::new();
         let mut vault_targets = HashSet::new();
+        let mut yule_targets = HashSet::new();
 
         for seed in 1u64..=60 {
             let mut st = GameState::with_seed(seed);
@@ -318,7 +319,21 @@ mod tests {
             assert!(!st.is_vault_aligned());
             vault_targets.insert(st.vault_target);
 
-            for page_idx in 0..5 {
+            let distinct_yule_colors: HashSet<usize> = st.yule_target.iter().copied().collect();
+            assert_eq!(distinct_yule_colors.len(), 4);
+            assert!(st.yule_target.iter().all(|&c| c < 5));
+            let distinct_sentinels: HashSet<usize> = st.yule_sentinel_order.iter().copied().collect();
+            assert_eq!(distinct_sentinels.len(), 4);
+            assert!(st.yule_sentinel_order.iter().all(|&t| t < 4));
+            assert!(!st.is_yule_aligned());
+            for slot in 0..4 {
+                let ti = st.yule_sentinel_order[slot];
+                assert_eq!(st.sentinel_tree_signal(ti), Some((slot + 1, st.yule_target[slot])));
+            }
+            assert_eq!(st.sentinel_tree_signal(4), None);
+            yule_targets.insert((st.yule_target, st.yule_sentinel_order));
+
+            for page_idx in 0..6 {
                 assert!(!st.journal_page_prose(page_idx).is_empty());
             }
         }
@@ -327,6 +342,7 @@ mod tests {
         assert!(astrolabe_targets.len() >= 20);
         assert!(chrono_targets.len() >= 20);
         assert!(vault_targets.len() >= 10);
+        assert!(yule_targets.len() >= 20);
     }
 
     #[test]
@@ -358,5 +374,10 @@ mod tests {
         assert!(st.is_chrono_aligned());
         st.vault_seals = st.vault_target;
         assert!(st.is_vault_aligned());
+        assert!(!st.is_yule_aligned());
+        assert_eq!(st.yule_pattern, 0);
+        assert_eq!(crate::state::YULE_PATTERNS.len(), 5);
+        st.yule_dials = st.yule_target;
+        assert!(st.is_yule_aligned());
     }
 }

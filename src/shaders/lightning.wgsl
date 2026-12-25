@@ -20,7 +20,8 @@ struct ObjectUniform {
 };
 
 @group(0) @binding(0) var<uniform> frame: FrameUniform;
-@group(1) @binding(0) var<uniform> obj: ObjectUniform;
+@group(1) @binding(0) var<storage, read> objs: array<ObjectUniform>;
+@group(1) @binding(1) var<storage, read> inst_ids: array<u32>;
 
 struct VsIn {
     @location(0) pos: vec3<f32>,
@@ -32,15 +33,19 @@ struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) uv: vec2<f32>,
+    @location(2) @interpolate(flat) obj_idx: u32,
 };
 
 @vertex
-fn vs_main(in: VsIn) -> VsOut {
+fn vs_main(in: VsIn, @builtin(instance_index) inst: u32) -> VsOut {
+    let obj_idx = inst_ids[inst];
+    let obj = objs[obj_idx];
     let wp = obj.model * vec4<f32>(in.pos, 1.0);
     var out: VsOut;
     out.clip_pos = frame.view_proj * wp;
     out.world_pos = wp.xyz;
     out.uv = in.uv;
+    out.obj_idx = obj_idx;
     return out;
 }
 
@@ -63,6 +68,7 @@ fn noise2(p: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let obj = objs[in.obj_idx];
     let seed = obj.params.x;
     let core_w = clamp(obj.params.y, 0.25, 1.5);
     let end_taper = clamp(min(in.uv.y, 1.0 - in.uv.y) * 5.0, 0.0, 1.0);

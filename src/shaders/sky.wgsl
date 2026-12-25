@@ -98,16 +98,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         col += vec3<f32>(0.12, 0.14, 0.24) * mw_band * smoothstep(0.32, 0.82, mw_n) * (1.0 - dawn * 0.9);
     }
 
-    // Subtle undulating northern Aether Aurora veil (emerald-teal fading to soft violet)
-    if (h > 0.14 && dawn < 0.98) {
-        let north_w = smoothstep(-0.15, 0.82, -dir.z);
-        let au_x = dir.x / (h + 0.35);
+    // Vivid undulating northern Yule Aurora veil (emerald-teal fading to soft violet)
+    if (h > 0.10 && dawn < 0.98) {
+        let north_w = smoothstep(-0.32, 0.68, -dir.z);
+        let au_x = dir.x / (h + 0.32);
         let w1 = fbm3(vec2<f32>(au_x * 1.45 + t * 0.032, h * 2.2 - t * 0.018));
         let w2 = fbm3(vec2<f32>(au_x * 2.8 - t * 0.044 + w1 * 0.85, h * 3.1 + 4.1));
-        let curtain = smoothstep(0.46, 0.78, w1) * smoothstep(0.38, 0.76, w2);
-        let alt_fade = smoothstep(0.14, 0.36, h) * (1.0 - smoothstep(0.62, 0.92, h));
-        let au_col = mix(vec3<f32>(0.16, 0.86, 0.66), vec3<f32>(0.54, 0.34, 0.88), smoothstep(0.32, 0.74, h));
-        col += au_col * curtain * alt_fade * north_w * 0.22 * (1.0 - dawn);
+        let curtain = smoothstep(0.42, 0.76, w1) * smoothstep(0.36, 0.74, w2);
+        let alt_fade = smoothstep(0.10, 0.32, h) * (1.0 - smoothstep(0.68, 0.96, h));
+        let au_col = mix(vec3<f32>(0.16, 0.92, 0.68), vec3<f32>(0.58, 0.36, 0.94), smoothstep(0.30, 0.74, h));
+        col += au_col * curtain * alt_fade * north_w * 0.36 * (1.0 - dawn);
     }
 
     // Occasional shooting star streaking across upper sky every 11s

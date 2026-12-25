@@ -20,7 +20,8 @@ struct ObjectUniform {
 };
 
 @group(0) @binding(0) var<uniform> frame: FrameUniform;
-@group(1) @binding(0) var<uniform> obj: ObjectUniform;
+@group(1) @binding(0) var<storage, read> objs: array<ObjectUniform>;
+@group(1) @binding(1) var<storage, read> inst_ids: array<u32>;
 
 struct VsIn {
     @location(0) pos: vec3<f32>,
@@ -28,14 +29,40 @@ struct VsIn {
     @location(2) uv: vec2<f32>,
 };
 
-@vertex
-fn vs_main(in: VsIn) -> @builtin(position) vec4<f32> {
-    let wp = obj.model * vec4<f32>(in.pos, 1.0);
-    return frame.light_view_proj * wp;
+fn tree_wind_gust(origin: vec3<f32>, t: f32) -> f32 {
+    let tree_ph = origin.x * 0.13 + origin.z * 0.11;
+    return 0.58 + 0.34 * sin(t * 0.85 - tree_ph) + 0.18 * sin(t * 1.95 - tree_ph * 1.7 + 1.1);
+}
+
+fn tree_wind_world(local_pos: vec3<f32>, origin: vec3<f32>, sc: f32, t: f32) -> vec3<f32> {
+    let wdir = vec2<f32>(0.9255, 0.3786);
+    let wperp = vec2<f32>(-0.3786, 0.9255);
+    let tree_ph = origin.x * 0.13 + origin.z * 0.11;
+    let gust = tree_wind_gust(origin, t);
+    let h_t = clamp(local_pos.y / 7.2, 0.0, 1.0);
+    let r_w = clamp(length(local_pos.xz) / 2.6, 0.0, 1.0);
+
+    let trunk_bend = h_t * h_t * 0.15 * gust;
+    let trunk_cross = h_t * h_t * 0.055 * sin(t * 1.35 + tree_ph * 2.1);
+
+    let az = atan2(local_pos.z, local_pos.x);
+    let bough_ph = tree_ph * 2.3 + az * 2.0 + local_pos.y * 1.15;
+    let bough_lat = r_w * (0.095 * sin(t * 2.35 + bough_ph) * (0.65 + 0.55 * gust));
+    let bough_bob = r_w * (0.075 * cos(t * 2.65 + bough_ph * 1.2) * (0.60 + 0.55 * gust));
+
+    let dx = wdir.x * trunk_bend + wperp.x * (trunk_cross + bough_lat);
+    let dz = wdir.y * trunk_bend + wperp.y * (trunk_cross + bough_lat);
+    return vec3<f32>(dx, bough_bob, dz) * sc;
 }
 
 @vertex
-fn vs_camera_depth(in: VsIn) -> @builtin(position) vec4<f32> {
-    let wp = obj.model * vec4<f32>(in.pos, 1.0);
-    return frame.view_proj * wp;
+fn vs_main(in: VsIn, @builtin(instance_index) inst: u32) -> @builtin(position) vec4<f32> {
+    let obj = objs[inst_ids[inst]];
+    var wp = (obj.model * vec4<f32>(in.pos, 1.0)).xyz;
+    if (obj.params.w < -0.5) {
+        let origin = obj.model[3].xyz;
+        let sc = length(obj.model[0].xyz);
+        wp += tree_wind_world(in.pos, origin, sc, frame.params.x);
+    }
+    return frame.light_view_proj * vec4<f32>(wp, 1.0);
 }

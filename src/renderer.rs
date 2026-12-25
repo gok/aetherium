@@ -3,7 +3,7 @@ use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::geometry::{self, MeshData, Vertex};
-use crate::textures::{build_mipmaps, generate_texture_set, TexId};
+use crate::textures::{build_mipmaps, build_mipmaps_alpha_coverage, generate_texture_set, TexId};
 
 pub const MAX_DRAWS: usize = 4096;
 pub const SHADOW_SIZE: u32 = 1536;
@@ -75,10 +75,21 @@ pub enum MeshId {
     SeaStack,
     Barrel,
     OpenCone,
+    CylinderHi,
+    TorusHi,
+    Snowfield,
+    SphereLo,
+    TreeLightCord,
+    TreeLightBulbs,
+    SpruceTrunk,
+    SpruceFoliage,
+    SpruceNeedles,
+    SpruceNeedlesMid,
+    SpruceNeedlesLo,
 }
 
 impl MeshId {
-    pub const COUNT: usize = 23;
+    pub const COUNT: usize = 34;
 }
 
 pub struct DrawCmd {
@@ -183,6 +194,45 @@ impl DrawCmd {
         self
     }
 
+    pub fn snowfield(cam_pos: Vec3) -> Self {
+        Self {
+            mesh: MeshId::Snowfield,
+            tex: TexId::White,
+            model: Mat4::from_translation(cam_pos),
+            base_color: Vec4::ONE,
+            emissive_color: Vec4::ZERO,
+            metallic: 0.0,
+            roughness: 1.0,
+            uv_scale: 1.0,
+            flags: 8.0,
+            translucent: true,
+            cast_shadow: false,
+        }
+    }
+
+    pub fn light_string(mut self, phase: f32) -> Self {
+        self.flags = 9.0;
+        self.metallic = phase;
+        self.cast_shadow = false;
+        self
+    }
+
+    pub fn foliage(mut self) -> Self {
+        self.flags = 10.0;
+        self
+    }
+
+    pub fn needle_hair(mut self) -> Self {
+        self.flags = 11.0;
+        self.cast_shadow = false;
+        self
+    }
+
+    pub fn tree_sway(mut self) -> Self {
+        self.flags = -1.0;
+        self
+    }
+
     pub fn steam(
         pos: Vec3,
         width: f32,
@@ -235,18 +285,7 @@ struct PostTargets {
     wide_size: (u32, u32),
     msaa_color_view: Option<wgpu::TextureView>,
     hdr_view: wgpu::TextureView,
-    #[cfg(target_os = "macos")]
-    mfx_in_tex: Option<wgpu::Texture>,
-    #[cfg(target_os = "macos")]
-    mfx_in_srgb_view: Option<wgpu::TextureView>,
-    #[cfg(target_os = "macos")]
-    mfx_out_tex: Option<wgpu::Texture>,
-    #[cfg(target_os = "macos")]
-    bg_mfx_blit: Option<wgpu::BindGroup>,
-    #[cfg(target_os = "macos")]
-    metalfx: Option<crate::metalfx::MetalFxSpatial>,
     depth_view: wgpu::TextureView,
-    cam_depth_view: wgpu::TextureView,
     steam_view: wgpu::TextureView,
     ssao_a_view: wgpu::TextureView,
     ssao_b_view: wgpu::TextureView,
@@ -275,14 +314,15 @@ pub struct Renderer {
     pub adapter_name: String,
     pub hdr_format: wgpu::TextureFormat,
     pub msaa_samples: u32,
-    pub metalfx_enabled: bool,
 
     shadow_pipeline: wgpu::RenderPipeline,
-    cam_depth_pipeline: wgpu::RenderPipeline,
+    shadow_foliage_pipeline: wgpu::RenderPipeline,
     ssao_pipeline: wgpu::RenderPipeline,
     ssao_blur_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     world_pipeline: wgpu::RenderPipeline,
+    needle_hair_pipeline: wgpu::RenderPipeline,
+    foliage_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     translucent_pipeline: wgpu::RenderPipeline,
     lightning_pipeline: wgpu::RenderPipeline,
@@ -291,16 +331,16 @@ pub struct Renderer {
     bright_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
-    #[cfg(target_os = "macos")]
-    mfx_blit_pipeline: wgpu::RenderPipeline,
 
     frame_buf: wgpu::Buffer,
     frame_only_bg: wgpu::BindGroup,
     world_frame_bg: wgpu::BindGroup,
     obj_buf: wgpu::Buffer,
+    inst_buf: wgpu::Buffer,
     obj_bg: wgpu::BindGroup,
     obj_stride: usize,
     obj_staging: Vec<u8>,
+    inst_staging: Vec<u32>,
 
     ssao_bgl: wgpu::BindGroupLayout,
     ssao_blur_bgl: wgpu::BindGroupLayout,
@@ -323,7 +363,10 @@ pub struct Renderer {
     textures: Vec<GpuTexture>,
 
     shadow_indices: Vec<usize>,
+    shadow_foliage_indices: Vec<usize>,
     opaque_indices: Vec<usize>,
+    needle_hair_indices: Vec<usize>,
+    foliage_indices: Vec<usize>,
     trans_indices: Vec<usize>,
     lightning_indices: Vec<usize>,
     steam_indices: Vec<usize>,
@@ -396,13 +439,11 @@ fn upload_mesh(device: &wgpu::Device, data: &MeshData) -> GpuMesh {
 
 fn create_post_targets(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
     ssao_bgl: &wgpu::BindGroupLayout,
     ssao_blur_bgl: &wgpu::BindGroupLayout,
     post_bgl: &wgpu::BindGroupLayout,
     post_sampler: &wgpu::Sampler,
     hdr_format: wgpu::TextureFormat,
-    surface_format: wgpu::TextureFormat,
     msaa_samples: u32,
     ssao_buf: &wgpu::Buffer,
     ssao_blur_h_buf: &wgpu::Buffer,
@@ -415,60 +456,15 @@ fn create_post_targets(
     buf_comp: &wgpu::Buffer,
     width: u32,
     height: u32,
-    metalfx_enabled: bool,
 ) -> PostTargets {
     let dw = width.max(1);
     let dh = height.max(1);
-
-    #[cfg(target_os = "macos")]
-    let mut metalfx: Option<crate::metalfx::MetalFxSpatial> = None;
-    #[cfg(target_os = "macos")]
-    let (mfx_linear_fmt, mfx_mtl_fmt) = if surface_format == wgpu::TextureFormat::Bgra8UnormSrgb {
-        (wgpu::TextureFormat::Bgra8Unorm, 80usize)
+    let max_d = dw.max(dh);
+    let (w, h) = if max_d > 1920 {
+        let s = 1920.0 / max_d as f32;
+        (((dw as f32 * s).round() as u32).max(1), ((dh as f32 * s).round() as u32).max(1))
     } else {
-        (wgpu::TextureFormat::Rgba8Unorm, 70usize)
-    };
-    #[cfg(not(target_os = "macos"))]
-    let _ = surface_format;
-    let (w, h) = {
-        #[cfg(target_os = "macos")]
-        {
-            if metalfx_enabled && dw >= 800 && dh >= 480 {
-                let rw = ((dw as f32 * 0.67) as u32 / 8 * 8).clamp(64, dw - 8);
-                let rh = ((dh as f32 * 0.67) as u32 / 8 * 8).clamp(64, dh - 8);
-                if let Some(scaler) = crate::metalfx::MetalFxSpatial::new(device, rw, rh, dw, dh, mfx_mtl_fmt) {
-                    metalfx = Some(scaler);
-                    (rw, rh)
-                } else {
-                    let max_d = dw.max(dh);
-                    if max_d > 1920 {
-                        let s = 1920.0 / max_d as f32;
-                        (((dw as f32 * s).round() as u32).max(1), ((dh as f32 * s).round() as u32).max(1))
-                    } else {
-                        (dw, dh)
-                    }
-                }
-            } else {
-                let max_d = dw.max(dh);
-                if max_d > 1920 {
-                    let s = 1920.0 / max_d as f32;
-                    (((dw as f32 * s).round() as u32).max(1), ((dh as f32 * s).round() as u32).max(1))
-                } else {
-                    (dw, dh)
-                }
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = metalfx_enabled;
-            let max_d = dw.max(dh);
-            if max_d > 1920 {
-                let s = 1920.0 / max_d as f32;
-                (((dw as f32 * s).round() as u32).max(1), ((dh as f32 * s).round() as u32).max(1))
-            } else {
-                (dw, dh)
-            }
-        }
+        (dw, dh)
     };
     let bw = (w / 2).max(1);
     let bh = (h / 2).max(1);
@@ -503,70 +499,6 @@ fn create_post_targets(
     });
     let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-    #[cfg(target_os = "macos")]
-    let (mfx_in_tex, mfx_in_srgb_view, mfx_out_tex, mfx_out_view) = if let Some(ref scaler) = metalfx {
-        let in_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("metalfx-in"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: mfx_linear_fmt,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[surface_format],
-        });
-        let in_srgb = in_tex.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(surface_format),
-            ..Default::default()
-        });
-        let needs_storage = (scaler.required_usages().1 & 2) != 0;
-        let out_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | if needs_storage {
-                wgpu::TextureUsages::STORAGE_BINDING
-            } else {
-                wgpu::TextureUsages::empty()
-            };
-        let out_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("metalfx-out"),
-            size: wgpu::Extent3d { width: dw, height: dh, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: mfx_linear_fmt,
-            usage: out_usage,
-            view_formats: &[],
-        });
-        let out_view = out_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        // Mark mfx_out_tex initialized in wgpu-core's TextureInitTracker so it won't zero-clear
-        // MetalFX's raw MTLTexture output when enc2 first samples it.
-        let mut init_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("metalfx-out-init"),
-        });
-        {
-            let _pass = init_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("metalfx-out-clear"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &out_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-        }
-        queue.submit(Some(init_enc.finish()));
-        (Some(in_tex), Some(in_srgb), Some(out_tex), Some(out_view))
-    } else {
-        (None, None, None, None)
-    };
-    #[cfg(not(target_os = "macos"))]
-    let _ = queue;
-
     let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("scene-depth"),
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -574,22 +506,10 @@ fn create_post_targets(
         sample_count: msaa_samples,
         dimension: wgpu::TextureDimension::D2,
         format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
-
-    let cam_depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("cam-depth-prepass"),
-        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: DEPTH_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
-    let cam_depth_view = cam_depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
     let mk_bloom = |label: &str, tw: u32, th: u32| {
         let t = device.create_texture(&wgpu::TextureDescriptor {
@@ -616,7 +536,7 @@ fn create_post_targets(
         label: Some("ssao-bg"),
         layout: ssao_bgl,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&cam_depth_view) },
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&depth_view) },
             wgpu::BindGroupEntry { binding: 1, resource: ssao_buf.as_entire_binding() },
         ],
     });
@@ -657,10 +577,6 @@ fn create_post_targets(
     let bg_wide_v = mk_bg("post-bg-wide-v", &bloom_c_view, &hdr_view, &bloom_b_view, &ssao_a_view, buf_wide_v);
     let bg_wide_h2 = mk_bg("post-bg-wide-h2", &bloom_d_view, &hdr_view, &bloom_b_view, &ssao_a_view, buf_wide_h);
     let bg_composite = mk_bg("post-bg-composite", &hdr_view, &bloom_a_view, &bloom_c_view, &ssao_a_view, buf_comp);
-    #[cfg(target_os = "macos")]
-    let bg_mfx_blit = mfx_out_view.as_ref().map(|v| {
-        mk_bg("post-bg-mfx-blit", v, &bloom_a_view, &bloom_c_view, &ssao_a_view, buf_comp)
-    });
 
     PostTargets {
         display_size: (dw, dh),
@@ -669,18 +585,7 @@ fn create_post_targets(
         wide_size: (qw, qh),
         msaa_color_view,
         hdr_view,
-        #[cfg(target_os = "macos")]
-        mfx_in_tex,
-        #[cfg(target_os = "macos")]
-        mfx_in_srgb_view,
-        #[cfg(target_os = "macos")]
-        mfx_out_tex,
-        #[cfg(target_os = "macos")]
-        bg_mfx_blit,
-        #[cfg(target_os = "macos")]
-        metalfx,
         depth_view,
-        cam_depth_view,
         steam_view,
         ssao_a_view,
         ssao_b_view,
@@ -724,30 +629,43 @@ fn build_all_meshes(device: &wgpu::Device) -> Vec<GpuMesh> {
         Vec3::new(-2.0, 4.45, -2.8),
     ];
 
+    let (tree_cord, tree_bulbs) = geometry::make_tree_light_garland();
+    let (spruce_trunk, spruce_foliage, spruce_needles, spruce_needles_mid, spruce_needles_lo) = geometry::make_spruce_tree();
     let datas = [
         geometry::make_box(),
         geometry::make_plane(),
-        geometry::make_cylinder(20, 0.5, 0.5),
-        geometry::make_cylinder(18, 0.0, 0.5),
-        geometry::make_sphere(14, 20),
+        geometry::make_cylinder(28, 0.5, 0.5),
+        geometry::make_cylinder(32, 0.0, 0.5),
+        geometry::make_sphere(18, 28),
         geometry::make_sphere(2, 4),
-        geometry::make_torus(1.0, 0.08, 28, 10, std::f32::consts::TAU),
-        geometry::make_arch_torus(1.0, 0.036, 24, 8),
+        geometry::make_torus(1.0, 0.08, 40, 12, std::f32::consts::TAU),
+        geometry::make_arch_torus(1.0, 0.036, 36, 12),
         geometry::make_toothed_gear(1.0, 0.14, 16),
         geometry::make_toothed_gear(1.0, 0.14, 12),
         geometry::make_terrain_mesh(140.0, 110),
         geometry::make_ocean_mesh(380.0, 110),
-        geometry::make_sphere(16, 24),
-        geometry::make_tube_polyline(&foundry_pts, 0.16, 10),
-        geometry::make_tube_polyline(&conservatory_pts, 0.16, 10),
-        geometry::make_tube_polyline(&observatory_pts, 0.16, 10),
-        geometry::make_disc(32),
+        geometry::make_sphere(20, 32),
+        geometry::make_tube_polyline(&foundry_pts, 0.16, 16),
+        geometry::make_tube_polyline(&conservatory_pts, 0.16, 16),
+        geometry::make_tube_polyline(&observatory_pts, 0.16, 16),
+        geometry::make_disc(48),
         geometry::make_boulder(42),
-        geometry::make_catenary(0.14, 0.015, 18),
+        geometry::make_catenary(0.14, 0.015, 24),
         geometry::make_pine_canopy(7),
         geometry::make_sea_stack(17),
         geometry::make_barrel(),
-        geometry::make_open_cone(20),
+        geometry::make_open_cone(32),
+        geometry::make_cylinder(64, 0.5, 0.5),
+        geometry::make_torus(1.0, 0.08, 56, 16, std::f32::consts::TAU),
+        geometry::make_snowfield(750),
+        geometry::make_sphere(8, 12),
+        tree_cord,
+        tree_bulbs,
+        spruce_trunk,
+        spruce_foliage,
+        spruce_needles,
+        spruce_needles_mid,
+        spruce_needles_lo,
     ];
     assert_eq!(datas.len(), MeshId::COUNT);
     datas.iter().map(|d| upload_mesh(device, d)).collect()
@@ -857,16 +775,28 @@ impl Renderer {
 
         let obj_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("obj-bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: true,
-                    min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<ObjectUniform>() as u64),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
 
         let tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1084,26 +1014,26 @@ impl Renderer {
             ],
         });
 
-        let min_align = device.limits().min_uniform_buffer_offset_alignment as usize;
-        let obj_size = std::mem::size_of::<ObjectUniform>();
-        let obj_stride = ((obj_size + min_align - 1) / min_align) * min_align;
+        let obj_stride = std::mem::size_of::<ObjectUniform>();
         let obj_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("obj-ubo"),
+            label: Some("obj-ssbo"),
             size: (obj_stride * MAX_DRAWS) as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let inst_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("inst-ssbo"),
+            size: (MAX_DRAWS * 3 * std::mem::size_of::<u32>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let obj_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("obj-bg"),
             layout: &obj_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &obj_buf,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(obj_size as u64),
-                }),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: obj_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: inst_buf.as_entire_binding() },
+            ],
         });
 
         let mk_post_buf = |label: &str| {
@@ -1143,6 +1073,18 @@ impl Renderer {
             label: Some("shadow-wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow.wgsl").into()),
         });
+        let shadow_foliage_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shadow-foliage-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_foliage.wgsl").into()),
+        });
+        let foliage_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("foliage-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/foliage.wgsl").into()),
+        });
+        let needle_hair_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("needle-hair-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/needle_hair.wgsl").into()),
+        });
         let ssao_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ssao-wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/ssao.wgsl").into()),
@@ -1178,9 +1120,19 @@ impl Renderer {
             bind_group_layouts: &[&frame_only_bgl, &obj_bgl],
             push_constant_ranges: &[],
         });
+        let shadow_foliage_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("shadow-foliage-pl"),
+            bind_group_layouts: &[&frame_only_bgl, &obj_bgl, &tex_bgl],
+            push_constant_ranges: &[],
+        });
         let world_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("world-pl"),
             bind_group_layouts: &[&world_frame_bgl, &obj_bgl, &tex_bgl],
+            push_constant_ranges: &[],
+        });
+        let needle_hair_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("needle-hair-pl"),
+            bind_group_layouts: &[&world_frame_bgl, &obj_bgl],
             push_constant_ranges: &[],
         });
         let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1219,32 +1171,6 @@ impl Renderer {
             mask: !0,
             alpha_to_coverage_enabled: false,
         };
-
-        let cam_depth_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("cam-depth-pipeline"),
-            layout: Some(&shadow_layout),
-            vertex: wgpu::VertexState {
-                module: &shadow_shader,
-                entry_point: Some("vs_camera_depth"),
-                buffers: &[Vertex::LAYOUT],
-                compilation_options: Default::default(),
-            },
-            fragment: None,
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
 
         let ssao_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ssao-pipeline"),
@@ -1308,6 +1234,37 @@ impl Renderer {
                 compilation_options: Default::default(),
             },
             fragment: None,
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState { constant: 3, slope_scale: 2.2, clamp: 0.0 },
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let shadow_foliage_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow-foliage-pipeline"),
+            layout: Some(&shadow_foliage_layout),
+            vertex: wgpu::VertexState {
+                module: &shadow_foliage_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Vertex::LAYOUT],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shadow_foliage_shader,
+                entry_point: Some("fs_main"),
+                targets: &[],
+                compilation_options: Default::default(),
+            }),
             primitive: wgpu::PrimitiveState {
                 cull_mode: None,
                 ..Default::default()
@@ -1395,6 +1352,68 @@ impl Renderer {
 
         let world_pipeline = make_world_pipe("world-opaque", None, true);
         let translucent_pipeline = make_world_pipe("world-translucent", Some(wgpu::BlendState::ALPHA_BLENDING), false);
+        let needle_hair_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("needle-hair-pipeline"),
+            layout: Some(&needle_hair_layout),
+            vertex: wgpu::VertexState {
+                module: &needle_hair_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Vertex::LAYOUT],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &needle_hair_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: scene_msaa,
+            multiview: None,
+            cache: None,
+        });
+        let foliage_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("foliage-pipeline"),
+            layout: Some(&world_layout),
+            vertex: wgpu::VertexState {
+                module: &foliage_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Vertex::LAYOUT],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &foliage_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: scene_msaa,
+            multiview: None,
+            cache: None,
+        });
 
         let lightning_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("lightning-pipeline"),
@@ -1576,8 +1595,6 @@ impl Renderer {
         let bright_pipeline = make_post_pipe("post-bright", "fs_bright", hdr_format);
         let blur_pipeline = make_post_pipe("post-blur", "fs_blur", hdr_format);
         let composite_pipeline = make_post_pipe("post-composite", "fs_composite", surface_format);
-        #[cfg(target_os = "macos")]
-        let mfx_blit_pipeline = make_post_pipe("post-mfx-blit", "fs_mfx_blit", surface_format);
 
         let meshes = build_all_meshes(&device);
 
@@ -1598,7 +1615,11 @@ impl Renderer {
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
                 });
-                let mips = build_mipmaps(tset.width, tset.height, base, is_norm);
+                let mips = if tid == TexId::PineFrond && !is_norm {
+                    build_mipmaps_alpha_coverage(tset.width, tset.height, base)
+                } else {
+                    build_mipmaps(tset.width, tset.height, base, is_norm)
+                };
                 for (lvl, (mw, mh, data)) in mips.iter().enumerate() {
                     queue.write_texture(
                         wgpu::TexelCopyTextureInfo {
@@ -1636,13 +1657,13 @@ impl Renderer {
             textures.push(GpuTexture { texture, bind_group });
         }
 
-        let metalfx_enabled = cfg!(target_os = "macos");
         let targets = create_post_targets(
-            &device, &queue, &ssao_bgl, &ssao_blur_bgl, &post_bgl, &post_sampler, hdr_format, surface_format, msaa_samples,
+            &device, &ssao_bgl, &ssao_blur_bgl,
+            &post_bgl, &post_sampler, hdr_format, msaa_samples,
             &ssao_buf, &ssao_blur_h_buf, &ssao_blur_v_buf,
             &post_buf_bright, &post_buf_blur_h, &post_buf_blur_v,
             &post_buf_wide_h, &post_buf_wide_v, &post_buf_comp,
-            width, height, metalfx_enabled,
+            width, height,
         );
 
         Self {
@@ -1653,13 +1674,14 @@ impl Renderer {
             adapter_name,
             hdr_format,
             msaa_samples,
-            metalfx_enabled,
             shadow_pipeline,
-            cam_depth_pipeline,
+            shadow_foliage_pipeline,
             ssao_pipeline,
             ssao_blur_pipeline,
             sky_pipeline,
             world_pipeline,
+            needle_hair_pipeline,
+            foliage_pipeline,
             water_pipeline,
             translucent_pipeline,
             lightning_pipeline,
@@ -1668,15 +1690,15 @@ impl Renderer {
             bright_pipeline,
             blur_pipeline,
             composite_pipeline,
-            #[cfg(target_os = "macos")]
-            mfx_blit_pipeline,
             frame_buf,
             frame_only_bg,
             world_frame_bg,
             obj_buf,
+            inst_buf,
             obj_bg,
             obj_stride,
             obj_staging: vec![0u8; obj_stride * MAX_DRAWS],
+            inst_staging: Vec::with_capacity(MAX_DRAWS * 3),
             ssao_bgl,
             ssao_blur_bgl,
             post_bgl,
@@ -1695,7 +1717,10 @@ impl Renderer {
             meshes,
             textures,
             shadow_indices: Vec::with_capacity(MAX_DRAWS),
+            shadow_foliage_indices: Vec::with_capacity(64),
             opaque_indices: Vec::with_capacity(MAX_DRAWS),
+            needle_hair_indices: Vec::with_capacity(64),
+            foliage_indices: Vec::with_capacity(64),
             trans_indices: Vec::with_capacity(256),
             lightning_indices: Vec::with_capacity(256),
             steam_indices: Vec::with_capacity(512),
@@ -1710,13 +1735,11 @@ impl Renderer {
         if self.targets.display_size != (w, h) {
             self.targets = create_post_targets(
                 &self.device,
-                &self.queue,
                 &self.ssao_bgl,
                 &self.ssao_blur_bgl,
                 &self.post_bgl,
                 &self.post_sampler,
                 self.hdr_format,
-                self.surface_format,
                 self.msaa_samples,
                 &self.ssao_buf,
                 &self.ssao_blur_h_buf,
@@ -1729,73 +1752,7 @@ impl Renderer {
                 &self.post_buf_comp,
                 w,
                 h,
-                self.metalfx_enabled,
             );
-        }
-    }
-
-    pub fn set_metalfx_enabled(&mut self, enabled: bool) {
-        let target_enabled = cfg!(target_os = "macos") && enabled;
-        if self.metalfx_enabled == target_enabled {
-            return;
-        }
-        self.metalfx_enabled = target_enabled;
-        let (dw, dh) = self.targets.display_size;
-        self.targets = create_post_targets(
-            &self.device,
-            &self.queue,
-            &self.ssao_bgl,
-            &self.ssao_blur_bgl,
-            &self.post_bgl,
-            &self.post_sampler,
-            self.hdr_format,
-            self.surface_format,
-            self.msaa_samples,
-            &self.ssao_buf,
-            &self.ssao_blur_h_buf,
-            &self.ssao_blur_v_buf,
-            &self.post_buf_bright,
-            &self.post_buf_blur_h,
-            &self.post_buf_blur_v,
-            &self.post_buf_wide_h,
-            &self.post_buf_wide_v,
-            &self.post_buf_comp,
-            dw,
-            dh,
-            self.metalfx_enabled,
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn metalfx_required_usages(&self) -> Option<(usize, usize)> {
-        self.targets.metalfx.as_ref().map(|m| m.required_usages())
-    }
-
-    pub fn metalfx_active(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            self.targets.metalfx.is_some()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            false
-        }
-    }
-
-    pub fn metalfx_status_label(&self) -> String {
-        #[cfg(target_os = "macos")]
-        {
-            if let Some(mfx) = &self.targets.metalfx {
-                return format!("MetalFX Spatial ({}x{} -> {}x{})", mfx.in_w, mfx.in_h, mfx.out_w, mfx.out_h);
-            }
-            if self.metalfx_enabled {
-                return "MetalFX Standby (window too small)".into();
-            }
-            "Off (Native)".into()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            String::new()
         }
     }
 
@@ -1838,54 +1795,6 @@ impl Renderer {
         frame: &FrameUniform,
         draws: &[DrawCmd],
     ) {
-        #[cfg(target_os = "macos")]
-        if self.targets.metalfx.is_some()
-            && self.targets.mfx_in_srgb_view.is_some()
-            && self.targets.mfx_in_tex.is_some()
-            && self.targets.mfx_out_tex.is_some()
-            && self.targets.bg_mfx_blit.is_some()
-        {
-            let mut enc1 = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("scene-pre-metalfx"),
-            });
-            self.encode_pre_composite(&mut enc1, frame, draws);
-            if let Some(in_srgb) = &self.targets.mfx_in_srgb_view {
-                self.encode_composite(&mut enc1, in_srgb);
-            }
-            let sub_idx = self.queue.submit(Some(enc1.finish()));
-            self.device.poll(wgpu::Maintain::WaitForSubmissionIndex(sub_idx));
-
-            if let (Some(scaler), Some(src), Some(dst)) = (
-                &self.targets.metalfx,
-                &self.targets.mfx_in_tex,
-                &self.targets.mfx_out_tex,
-            ) {
-                scaler.upscale(src, dst);
-            }
-
-            let mut enc2 = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("scene-post-metalfx"),
-            });
-            if let Some(bg_blit) = &self.targets.bg_mfx_blit {
-                let mut p = enc2.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("metalfx-blit"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target_view,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                });
-                p.set_pipeline(&self.mfx_blit_pipeline);
-                p.set_bind_group(0, bg_blit, &[]);
-                p.draw(0..3, 0..1);
-            }
-            self.queue.submit(Some(enc2.finish()));
-            return;
-        }
-
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("scene-encoder"),
         });
@@ -1956,11 +1865,10 @@ impl Renderer {
         let blur_v = PostParams { dir_texel: [0.0, 1.5 / bh as f32, 0.0, 1.0], sun_screen: [0.0; 4], extra: [0.0; 4] };
         let wide_h = PostParams { dir_texel: [2.2 / qw as f32, 0.0, 0.0, 1.0], sun_screen: [0.0; 4], extra: [0.0; 4] };
         let wide_v = PostParams { dir_texel: [0.0, 2.2 / qh as f32, 0.0, 1.0], sun_screen: [0.0; 4], extra: [0.0; 4] };
-        let mfx_flag = if self.metalfx_active() { 1.0 } else { 0.0 };
         let comp = PostParams {
             dir_texel: [1.0 / sw.max(1) as f32, 1.0 / sh.max(1) as f32, 0.28, 1.04],
             sun_screen: [su, sv, sf, 0.36],
-            extra: [frame.params[0], mfx_flag, 0.0, 0.0],
+            extra: [frame.params[0], 0.0, 0.0, 0.0],
         };
         self.queue.write_buffer(&self.post_buf_blur_h, 0, bytemuck::bytes_of(&blur_h));
         self.queue.write_buffer(&self.post_buf_blur_v, 0, bytemuck::bytes_of(&blur_v));
@@ -1970,7 +1878,10 @@ impl Renderer {
 
         let planes = extract_frustum_planes(vp);
         self.shadow_indices.clear();
+        self.shadow_foliage_indices.clear();
         self.opaque_indices.clear();
+        self.needle_hair_indices.clear();
+        self.foliage_indices.clear();
         self.trans_indices.clear();
         self.lightning_indices.clear();
         self.steam_indices.clear();
@@ -1984,7 +1895,9 @@ impl Renderer {
             let off = i * self.obj_stride;
             let bytes = bytemuck::bytes_of(&u);
             self.obj_staging[off..off + bytes.len()].copy_from_slice(bytes);
-            if cmd.flags > 4.5 && cmd.flags < 5.5 {
+            if cmd.flags > 7.5 && cmd.flags < 8.5 {
+                self.trans_indices.push(i);
+            } else if cmd.flags > 4.5 && cmd.flags < 5.5 {
                 let wc = cmd.model.w_axis.truncate();
                 let wr = cmd.model.x_axis.x.max(cmd.model.x_axis.y) * 0.72;
                 if sphere_in_frustum(&planes, wc, wr) {
@@ -2005,8 +1918,29 @@ impl Renderer {
                             self.trans_indices.push(i);
                         }
                     }
+                } else if cmd.flags > 10.5 && cmd.flags < 11.5 {
+                    if sphere_in_frustum(&planes, wc, wr) {
+                        self.needle_hair_indices.push(i);
+                    }
+                } else if cmd.flags > 9.5 && cmd.flags < 10.5 {
+                    if cmd.cast_shadow
+                        && wr >= 0.45
+                        && wc.x.abs() < 58.0
+                        && wc.z.abs() < 58.0
+                    {
+                        self.shadow_foliage_indices.push(i);
+                    }
+                    if sphere_in_frustum(&planes, wc, wr) {
+                        self.foliage_indices.push(i);
+                    }
                 } else {
-                    if cmd.cast_shadow && wr >= 0.28 {
+                    if cmd.cast_shadow
+                        && wr >= 0.45
+                        && wc.x.abs() < 58.0
+                        && wc.z.abs() < 58.0
+                        && cmd.mesh != MeshId::Terrain
+                        && !(cmd.mesh == MeshId::CylinderHi && sy < 0.75 && sx > 15.0)
+                    {
                         self.shadow_indices.push(i);
                     }
                     if sphere_in_frustum(&planes, wc, wr) {
@@ -2016,7 +1950,10 @@ impl Renderer {
             }
         }
         self.shadow_indices.sort_unstable_by_key(|&a| draws[a].mesh as usize);
+        self.shadow_foliage_indices.sort_unstable_by_key(|&a| (draws[a].mesh as usize, draws[a].tex as usize));
         self.opaque_indices.sort_unstable_by_key(|&a| (draws[a].mesh as usize, draws[a].tex as usize));
+        self.needle_hair_indices.sort_unstable_by_key(|&a| draws[a].mesh as usize);
+        self.foliage_indices.sort_unstable_by_key(|&a| (draws[a].mesh as usize, draws[a].tex as usize));
         self.trans_indices.sort_by(|&a, &b| {
             let da = draws[a].model.w_axis.truncate().distance_squared(cam);
             let db = draws[b].model.w_axis.truncate().distance_squared(cam);
@@ -2029,16 +1966,36 @@ impl Renderer {
         });
         self.last_frame_stats = (
             count,
-            self.shadow_indices.len(),
-            self.opaque_indices.len(),
+            self.shadow_indices.len() + self.shadow_foliage_indices.len(),
+            self.opaque_indices.len() + self.needle_hair_indices.len() + self.foliage_indices.len(),
             self.trans_indices.len(),
             self.steam_indices.len(),
         );
         if count > 0 {
             self.queue.write_buffer(&self.obj_buf, 0, &self.obj_staging[..count * self.obj_stride]);
         }
+        self.inst_staging.clear();
+        let shadow_base = self.inst_staging.len() as u32;
+        self.inst_staging.extend(self.shadow_indices.iter().map(|&idx| idx as u32));
+        let shadow_foliage_base = self.inst_staging.len() as u32;
+        self.inst_staging.extend(self.shadow_foliage_indices.iter().map(|&idx| idx as u32));
+        let opaque_base = self.inst_staging.len() as u32;
+        self.inst_staging.extend(self.opaque_indices.iter().map(|&idx| idx as u32));
+        let needle_hair_base = self.inst_staging.len() as u32;
+        self.inst_staging.extend(self.needle_hair_indices.iter().map(|&idx| idx as u32));
+        let foliage_base = self.inst_staging.len() as u32;
+        self.inst_staging.extend(self.foliage_indices.iter().map(|&idx| idx as u32));
+        let trans_base = self.inst_staging.len() as u32;
+        self.inst_staging.extend(self.trans_indices.iter().map(|&idx| idx as u32));
+        let lightning_base = self.inst_staging.len() as u32;
+        self.inst_staging.extend(self.lightning_indices.iter().map(|&idx| idx as u32));
+        let steam_base = self.inst_staging.len() as u32;
+        self.inst_staging.extend(self.steam_indices.iter().map(|&idx| idx as u32));
+        if !self.inst_staging.is_empty() {
+            self.queue.write_buffer(&self.inst_buf, 0, bytemuck::cast_slice(&self.inst_staging));
+        }
 
-        // --- Stage 1: Real-Time 2048x2048 Directional Sun Shadow Pass ---
+        // --- Stage 1: Real-Time Instanced Directional Sun Shadow Pass ---
         {
             let mut sp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow-pass"),
@@ -2053,56 +2010,56 @@ impl Renderer {
             });
             sp.set_pipeline(&self.shadow_pipeline);
             sp.set_bind_group(0, &self.frame_only_bg, &[]);
-            let mut last_mesh: Option<MeshId> = None;
-            let mut cur_index_count = 0u32;
-            for &idx in &self.shadow_indices {
-                let cmd = &draws[idx];
-                if last_mesh != Some(cmd.mesh) {
-                    let m = &self.meshes[cmd.mesh as usize];
-                    sp.set_vertex_buffer(0, m.vb.slice(..));
-                    sp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
-                    cur_index_count = m.index_count;
-                    last_mesh = Some(cmd.mesh);
+            sp.set_bind_group(1, &self.obj_bg, &[]);
+            let mut run_start = 0usize;
+            while run_start < self.shadow_indices.len() {
+                let mesh = draws[self.shadow_indices[run_start]].mesh;
+                let mut run_end = run_start + 1;
+                while run_end < self.shadow_indices.len() && draws[self.shadow_indices[run_end]].mesh == mesh {
+                    run_end += 1;
                 }
-                let offset = (idx * self.obj_stride) as u32;
-                sp.set_bind_group(1, &self.obj_bg, &[offset]);
-                sp.draw_indexed(0..cur_index_count, 0, 0..1);
+                let m = &self.meshes[mesh as usize];
+                sp.set_vertex_buffer(0, m.vb.slice(..));
+                sp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+                sp.draw_indexed(0..m.index_count, 0, (shadow_base + run_start as u32)..(shadow_base + run_end as u32));
+                run_start = run_end;
+            }
+            if !self.shadow_foliage_indices.is_empty() {
+                sp.set_pipeline(&self.shadow_foliage_pipeline);
+                sp.set_bind_group(0, &self.frame_only_bg, &[]);
+                sp.set_bind_group(1, &self.obj_bg, &[]);
+                let mut f_mesh: Option<MeshId> = None;
+                let mut f_tex: Option<TexId> = None;
+                let mut rs = 0usize;
+                while rs < self.shadow_foliage_indices.len() {
+                    let cmd = &draws[self.shadow_foliage_indices[rs]];
+                    let mesh = cmd.mesh;
+                    let tex = cmd.tex;
+                    let mut re = rs + 1;
+                    while re < self.shadow_foliage_indices.len() {
+                        let c2 = &draws[self.shadow_foliage_indices[re]];
+                        if c2.mesh != mesh || c2.tex != tex {
+                            break;
+                        }
+                        re += 1;
+                    }
+                    let m = &self.meshes[mesh as usize];
+                    if f_mesh != Some(mesh) {
+                        sp.set_vertex_buffer(0, m.vb.slice(..));
+                        sp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+                        f_mesh = Some(mesh);
+                    }
+                    if f_tex != Some(tex) {
+                        sp.set_bind_group(2, &self.textures[tex as usize].bind_group, &[]);
+                        f_tex = Some(tex);
+                    }
+                    sp.draw_indexed(0..m.index_count, 0, (shadow_foliage_base + rs as u32)..(shadow_foliage_base + re as u32));
+                    rs = re;
+                }
             }
         }
 
-        // --- Stage 1b: Camera Depth Prepass (full-res 1x Depth32Float for SSAO) ---
-        {
-            let mut dp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("cam-depth-pass"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.targets.cam_depth_view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            dp.set_pipeline(&self.cam_depth_pipeline);
-            dp.set_bind_group(0, &self.frame_only_bg, &[]);
-            let mut last_mesh: Option<MeshId> = None;
-            let mut cur_index_count = 0u32;
-            for &idx in &self.opaque_indices {
-                let cmd = &draws[idx];
-                if last_mesh != Some(cmd.mesh) {
-                    let m = &self.meshes[cmd.mesh as usize];
-                    dp.set_vertex_buffer(0, m.vb.slice(..));
-                    dp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
-                    cur_index_count = m.index_count;
-                    last_mesh = Some(cmd.mesh);
-                }
-                let offset = (idx * self.obj_stride) as u32;
-                dp.set_bind_group(1, &self.obj_bg, &[offset]);
-                dp.draw_indexed(0..cur_index_count, 0, 0..1);
-            }
-        }
-
-        // --- Stage 2: 4x MSAA HDR Scene Pass (resolves into hdr_view) ---
+        // --- Stage 2a: Instanced Opaque HDR Scene + Early-Z Sky (single shared depth buffer!) ---
         {
             let (color_view, resolve_target) = if let Some(msaa) = &self.targets.msaa_color_view {
                 (msaa, Some(&self.targets.hdr_view))
@@ -2110,7 +2067,7 @@ impl Renderer {
                 (&self.targets.hdr_view, None)
             };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("hdr-scene-pass"),
+                label: Some("hdr-opaque-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: color_view,
                     resolve_target,
@@ -2128,29 +2085,96 @@ impl Renderer {
                 occlusion_query_set: None,
             });
 
-            // Opaque Cook-Torrance PBR world with PCF shadows (mesh/tex state deduplicated)
+            // Opaque Cook-Torrance PBR world with PCF shadows (instanced by mesh + tex)
             pass.set_pipeline(&self.world_pipeline);
             pass.set_bind_group(0, &self.world_frame_bg, &[]);
+            pass.set_bind_group(1, &self.obj_bg, &[]);
             let mut last_mesh: Option<MeshId> = None;
             let mut last_tex: Option<TexId> = None;
-            let mut cur_index_count = 0u32;
-            for &idx in &self.opaque_indices {
-                let cmd = &draws[idx];
-                if last_mesh != Some(cmd.mesh) {
-                    let m = &self.meshes[cmd.mesh as usize];
+            let mut run_start = 0usize;
+            while run_start < self.opaque_indices.len() {
+                let cmd = &draws[self.opaque_indices[run_start]];
+                let mesh = cmd.mesh;
+                let tex = cmd.tex;
+                let mut run_end = run_start + 1;
+                while run_end < self.opaque_indices.len() {
+                    let c2 = &draws[self.opaque_indices[run_end]];
+                    if c2.mesh != mesh || c2.tex != tex {
+                        break;
+                    }
+                    run_end += 1;
+                }
+                let m = &self.meshes[mesh as usize];
+                if last_mesh != Some(mesh) {
                     pass.set_vertex_buffer(0, m.vb.slice(..));
                     pass.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
-                    cur_index_count = m.index_count;
-                    last_mesh = Some(cmd.mesh);
+                    last_mesh = Some(mesh);
                 }
-                if last_tex != Some(cmd.tex) {
-                    let gt = &self.textures[cmd.tex as usize];
-                    pass.set_bind_group(2, &gt.bind_group, &[]);
-                    last_tex = Some(cmd.tex);
+                if last_tex != Some(tex) {
+                    pass.set_bind_group(2, &self.textures[tex as usize].bind_group, &[]);
+                    last_tex = Some(tex);
                 }
-                let offset = (idx * self.obj_stride) as u32;
-                pass.set_bind_group(1, &self.obj_bg, &[offset]);
-                pass.draw_indexed(0..cur_index_count, 0, 0..1);
+                pass.draw_indexed(0..m.index_count, 0, (opaque_base + run_start as u32)..(opaque_base + run_end as u32));
+                run_start = run_end;
+            }
+
+            // 3D hair-strand pine needles (ZERO discard -> writes Early-Z before alpha-tested fronds!)
+            if !self.needle_hair_indices.is_empty() {
+                pass.set_pipeline(&self.needle_hair_pipeline);
+                pass.set_bind_group(0, &self.world_frame_bg, &[]);
+                pass.set_bind_group(1, &self.obj_bg, &[]);
+                let mut n_mesh: Option<MeshId> = None;
+                let mut rs = 0usize;
+                while rs < self.needle_hair_indices.len() {
+                    let mesh = draws[self.needle_hair_indices[rs]].mesh;
+                    let mut re = rs + 1;
+                    while re < self.needle_hair_indices.len() && draws[self.needle_hair_indices[re]].mesh == mesh {
+                        re += 1;
+                    }
+                    let m = &self.meshes[mesh as usize];
+                    if n_mesh != Some(mesh) {
+                        pass.set_vertex_buffer(0, m.vb.slice(..));
+                        pass.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+                        n_mesh = Some(mesh);
+                    }
+                    pass.draw_indexed(0..m.index_count, 0, (needle_hair_base + rs as u32)..(needle_hair_base + re as u32));
+                    rs = re;
+                }
+            }
+
+            // Alpha-tested 3D branching spruce foliage (separate pipeline keeps world.wgsl discard-free!)
+            if !self.foliage_indices.is_empty() {
+                pass.set_pipeline(&self.foliage_pipeline);
+                pass.set_bind_group(0, &self.world_frame_bg, &[]);
+                pass.set_bind_group(1, &self.obj_bg, &[]);
+                let mut f_mesh: Option<MeshId> = None;
+                let mut f_tex: Option<TexId> = None;
+                let mut rs = 0usize;
+                while rs < self.foliage_indices.len() {
+                    let cmd = &draws[self.foliage_indices[rs]];
+                    let mesh = cmd.mesh;
+                    let tex = cmd.tex;
+                    let mut re = rs + 1;
+                    while re < self.foliage_indices.len() {
+                        let c2 = &draws[self.foliage_indices[re]];
+                        if c2.mesh != mesh || c2.tex != tex {
+                            break;
+                        }
+                        re += 1;
+                    }
+                    let m = &self.meshes[mesh as usize];
+                    if f_mesh != Some(mesh) {
+                        pass.set_vertex_buffer(0, m.vb.slice(..));
+                        pass.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+                        f_mesh = Some(mesh);
+                    }
+                    if f_tex != Some(tex) {
+                        pass.set_bind_group(2, &self.textures[tex as usize].bind_group, &[]);
+                        f_tex = Some(tex);
+                    }
+                    pass.draw_indexed(0..m.index_count, 0, (foliage_base + rs as u32)..(foliage_base + re as u32));
+                    rs = re;
+                }
             }
 
             // Early-Z sky dome (rejects ~65% of pixels behind buildings/terrain/cliffs!)
@@ -2160,6 +2184,25 @@ impl Renderer {
             pass.set_vertex_buffer(0, sky.vb.slice(..));
             pass.set_index_buffer(sky.ib.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..sky.index_count, 0, 0..1);
+        }
+
+        // --- Stage 2b: Ocean + Translucent + Lightning (read-only depth lets water sample scene depth!) ---
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hdr-water-trans-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.targets.hdr_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.targets.depth_view,
+                    depth_ops: None,
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
 
             // Physically based Gerstner ocean with scene-depth absorption, contact foam & shadows
             pass.set_pipeline(&self.water_pipeline);
@@ -2170,47 +2213,52 @@ impl Renderer {
             pass.set_index_buffer(ocean.ib.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..ocean.index_count, 0, 0..1);
 
-            // Translucent glass, starlight beam, glowing halos & soft particles
+            // Translucent glass, starlight beam, glowing halos, snowfield & soft particles (instanced contiguous runs)
             pass.set_pipeline(&self.translucent_pipeline);
             pass.set_bind_group(0, &self.world_frame_bg, &[]);
+            pass.set_bind_group(1, &self.obj_bg, &[]);
             let mut last_tmesh: Option<MeshId> = None;
             let mut last_ttex: Option<TexId> = None;
-            let mut cur_tcount = 0u32;
-            for &idx in &self.trans_indices {
-                let cmd = &draws[idx];
-                if last_tmesh != Some(cmd.mesh) {
-                    let m = &self.meshes[cmd.mesh as usize];
+            let mut run_start = 0usize;
+            while run_start < self.trans_indices.len() {
+                let cmd = &draws[self.trans_indices[run_start]];
+                let mesh = cmd.mesh;
+                let tex = cmd.tex;
+                let mut run_end = run_start + 1;
+                while run_end < self.trans_indices.len() {
+                    let c2 = &draws[self.trans_indices[run_end]];
+                    if c2.mesh != mesh || c2.tex != tex {
+                        break;
+                    }
+                    run_end += 1;
+                }
+                let m = &self.meshes[mesh as usize];
+                if last_tmesh != Some(mesh) {
                     pass.set_vertex_buffer(0, m.vb.slice(..));
                     pass.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
-                    cur_tcount = m.index_count;
-                    last_tmesh = Some(cmd.mesh);
+                    last_tmesh = Some(mesh);
                 }
-                if last_ttex != Some(cmd.tex) {
-                    let gt = &self.textures[cmd.tex as usize];
-                    pass.set_bind_group(2, &gt.bind_group, &[]);
-                    last_ttex = Some(cmd.tex);
+                if last_ttex != Some(tex) {
+                    pass.set_bind_group(2, &self.textures[tex as usize].bind_group, &[]);
+                    last_ttex = Some(tex);
                 }
-                let offset = (idx * self.obj_stride) as u32;
-                pass.set_bind_group(1, &self.obj_bg, &[offset]);
-                pass.draw_indexed(0..cur_tcount, 0, 0..1);
+                pass.draw_indexed(0..m.index_count, 0, (trans_base + run_start as u32)..(trans_base + run_end as u32));
+                run_start = run_end;
             }
 
-            // Standalone additive fractal plasma lightning ribbons (zero textures, zero sorting)
+            // Standalone additive fractal plasma lightning ribbons (1 single instanced draw!)
             if !self.lightning_indices.is_empty() {
                 pass.set_pipeline(&self.lightning_pipeline);
                 pass.set_bind_group(0, &self.frame_only_bg, &[]);
+                pass.set_bind_group(1, &self.obj_bg, &[]);
                 let quad = &self.meshes[MeshId::Plane as usize];
                 pass.set_vertex_buffer(0, quad.vb.slice(..));
                 pass.set_index_buffer(quad.ib.slice(..), wgpu::IndexFormat::Uint32);
-                for &idx in &self.lightning_indices {
-                    let offset = (idx * self.obj_stride) as u32;
-                    pass.set_bind_group(1, &self.obj_bg, &[offset]);
-                    pass.draw_indexed(0..quad.index_count, 0, 0..1);
-                }
+                pass.draw_indexed(0..quad.index_count, 0, lightning_base..(lightning_base + self.lightning_indices.len() as u32));
             }
         }
 
-        // --- Stage 2a: Half-Res Volumetric Soft-Particle Steam + Premultiplied Composite ---
+        // --- Stage 2c: Half-Res Volumetric Soft-Particle Steam (1 single instanced draw!) + Composite ---
         if !self.steam_indices.is_empty() {
             {
                 let mut stp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2229,15 +2277,12 @@ impl Renderer {
                 });
                 stp.set_pipeline(&self.steam_pipeline);
                 stp.set_bind_group(0, &self.world_frame_bg, &[]);
+                stp.set_bind_group(1, &self.obj_bg, &[]);
                 stp.set_bind_group(2, &self.targets.bg_ssao, &[]);
                 let steam_quad = &self.meshes[MeshId::Plane as usize];
                 stp.set_vertex_buffer(0, steam_quad.vb.slice(..));
                 stp.set_index_buffer(steam_quad.ib.slice(..), wgpu::IndexFormat::Uint32);
-                for &idx in &self.steam_indices {
-                    let offset = (idx * self.obj_stride) as u32;
-                    stp.set_bind_group(1, &self.obj_bg, &[offset]);
-                    stp.draw_indexed(0..steam_quad.index_count, 0, 0..1);
-                }
+                stp.draw_indexed(0..steam_quad.index_count, 0, steam_base..(steam_base + self.steam_indices.len() as u32));
             }
             {
                 let mut sbp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

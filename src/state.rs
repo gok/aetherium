@@ -31,9 +31,27 @@ pub enum InteractAction {
     CycleChronoTide,
     TestChronometer,
     CycleVaultSeal(usize),
+    CycleYuleDial(usize),
+    InspectYuleBox,
     PullMasterIgnition,
     ActivateLinkingEngine,
 }
+
+pub const YULE_COLORS: [(&str, [f32; 3], f32); 5] = [
+    ("Ruby", [1.00, 0.02, 0.01], 523.25),
+    ("Emerald", [0.01, 0.96, 0.08], 587.33),
+    ("Amber", [1.00, 0.50, 0.01], 659.25),
+    ("Sapphire", [0.02, 0.24, 1.00], 783.99),
+    ("Magenta", [0.96, 0.03, 0.66], 880.00),
+];
+
+pub const YULE_PATTERNS: [(&str, &str); 5] = [
+    ("Solstice Aurora", "upward aurora waves of emerald, gold, and sapphire"),
+    ("Jewel Chase", "rapid festive marquee chase racing along every strand"),
+    ("Hearth & Holly", "warm ruby, holly emerald, and candlelight gold breathing in unison"),
+    ("Starlight Frosted", "icy sapphire, glacial cyan, and silver frost sparkles"),
+    ("Clockwork Symphony", "synchronized radial beat flashes sweeping outward from Central Plaza"),
+];
 
 pub const VALVE_NAMES: [(&str, &str); 4] = [
     ("I - Main Intake", "I: MAIN"),
@@ -91,7 +109,7 @@ pub struct JournalPageMeta {
     pub location: &'static str,
 }
 
-pub const JOURNAL_PAGES: [JournalPageMeta; 5] = [
+pub const JOURNAL_PAGES: [JournalPageMeta; 6] = [
     JournalPageMeta {
         numeral: "I",
         title: "A Letter to the Latecomer",
@@ -116,6 +134,11 @@ pub const JOURNAL_PAGES: [JournalPageMeta; 5] = [
         numeral: "V",
         title: "The Silent Chronometer",
         location: "Celestial Observatory — NW Plateau",
+    },
+    JournalPageMeta {
+        numeral: "VI",
+        title: "Clara's Solstice Postscript",
+        location: "Grand Clockwork Yule Tree — Central Plaza",
     },
 ];
 
@@ -311,6 +334,21 @@ fn generate_vault_puzzle(rng: &mut Rng) -> ([usize; 4], [usize; 4]) {
     (target, start)
 }
 
+fn generate_yule_puzzle(rng: &mut Rng) -> ([usize; 4], [usize; 4], [usize; 4]) {
+    let mut color_pool = [0usize, 1, 2, 3, 4];
+    rng.shuffle(&mut color_pool);
+    let target = [color_pool[0], color_pool[1], color_pool[2], color_pool[3]];
+    let mut sentinel_order = [0usize, 1, 2, 3];
+    rng.shuffle(&mut sentinel_order);
+    let mut start = target;
+    while start == target {
+        for (i, s) in start.iter_mut().enumerate() {
+            *s = (target[i] + 1 + rng.range(4)) % 5;
+        }
+    }
+    (target, sentinel_order, start)
+}
+
 #[derive(Debug, Clone)]
 pub struct PendingMelody {
     pub timer: f32,
@@ -340,6 +378,11 @@ pub struct GameState {
     pub chrono_tide: usize,
     pub vault_target: [usize; 4],
     pub vault_seals: [usize; 4],
+    pub yule_target: [usize; 4],
+    pub yule_sentinel_order: [usize; 4],
+    pub yule_dials: [usize; 4],
+    pub yule_solved: bool,
+    pub yule_pattern: usize,
     pub foundry_solved: bool,
     pub conservatory_solved: bool,
     pub observatory_solved: bool,
@@ -350,7 +393,7 @@ pub struct GameState {
     pub awakened: bool,
     pub awakened_timer: f32,
     pub victory_shown: bool,
-    pub collected_pages: [bool; 5],
+    pub collected_pages: [bool; 6],
     pub foundry_valves: [bool; 4],
     pub organ_stops: [usize; 4],
     pub organ_pulse: [f32; 4],
@@ -361,7 +404,6 @@ pub struct GameState {
     pub muted: bool,
     pub backend_name: String,
     pub adapter_name: String,
-    pub metalfx_label: String,
     pub dirty_gauges: bool,
     pub dirty_valves: bool,
     pub dirty_pipes: [bool; 4],
@@ -386,6 +428,7 @@ impl GameState {
         let ((chrono_target_hour, chrono_target_quarter, chrono_target_tide), (chrono_hour, chrono_quarter, chrono_tide)) =
             generate_chrono_puzzle(&mut rng);
         let (vault_target, vault_seals) = generate_vault_puzzle(&mut rng);
+        let (yule_target, yule_sentinel_order, yule_dials) = generate_yule_puzzle(&mut rng);
         Self {
             started: false,
             modal: ActiveModal::None,
@@ -404,6 +447,11 @@ impl GameState {
             chrono_tide,
             vault_target,
             vault_seals,
+            yule_target,
+            yule_sentinel_order,
+            yule_dials,
+            yule_solved: false,
+            yule_pattern: 0,
             foundry_solved: false,
             conservatory_solved: false,
             observatory_solved: false,
@@ -414,7 +462,7 @@ impl GameState {
             awakened: false,
             awakened_timer: 0.0,
             victory_shown: false,
-            collected_pages: [false; 5],
+            collected_pages: [false; 6],
             foundry_valves: [false; 4],
             organ_stops,
             organ_pulse: [0.0; 4],
@@ -425,7 +473,6 @@ impl GameState {
             muted: false,
             backend_name: String::new(),
             adapter_name: String::new(),
-            metalfx_label: String::new(),
             dirty_gauges: true,
             dirty_valves: true,
             dirty_pipes: [true; 4],
@@ -453,21 +500,20 @@ impl GameState {
         };
         match idx {
             0 => vec![
-                "If you have crossed the harbor mist to find this pier silent, know that I left Aetherium by choice — three years ago this very dusk, when the heavens paused above the North Sanctum and the Linking Engine breathed awake.".into(),
-                "My work holds the Clockwork Isle suspended at the edge of evening, waiting for hands steadier than mine. Before I stepped through the golden glass, I sealed the drawbridge and scattered my notes across every pavilion so no careless stranger could force the four conduits awake.".into(),
-                "Check the Harbor Semaphore on this pier and the Brass Phonograph in Central Plaza. Search the Conservatory for word of the Foundry, inspect the Foundry for Clara's cadence, climb the Lookout for the stars' true bearing, and read my final leaf inside the Observatory.".into(),
+                "If you have crossed the harbor mist to find this pier silent, know that I left Aetherium by choice — three winters ago this very dusk, when the heavens paused above the North Sanctum and the Linking Engine breathed awake.".into(),
+                "My work holds the Clockwork Isle suspended at the edge of evening, waiting for hands steadier than mine. Before I stepped through the golden glass, I sealed the drawbridge and scattered five leaves across the isle's pavilions so no careless stranger could force the sleeping conduits awake.".into(),
                 "— Aldous Vance, Master Artificer".into(),
+                "P.S. — Even in winter, Clara would not leave the pines in darkness; she taught the coastal boughs a quiet count of their own.".into(),
             ],
             1 => vec![
                 "The foundry hates greed and haste alike. In the winter before my departure, the gauges screamed until the rivets wept amber steam, and I swore the Guild's old covenant of equilibrium upon the iron.".into(),
-                format!("Three chambers drink from one copper throat — Alpha, Beta, and Gamma — and only when each breathes exactly {bar_word} bars alike ({} BAR) will the amber vein ignite. I hid this leaf beneath the Conservatory glass so the forge itself would keep no easy answer.", self.foundry_target),
-                "Read the tallies stamped beneath the four iron wheels in the Boiler Foundry. One unique combination balances all three gauges to the Guild's covenant.".into(),
+                format!("Three chambers drink from one copper throat — Alpha, Beta, and Gamma — and only when each holds {bar_word} bars alike will the amber vein ignite. Four iron wheels divide the breath between them; haste breaks the balance."),
             ],
             2 => vec![
                 "My daughter Clara used to sit beneath the Conservatory's emerald ribs while sea wind braided through the brass pipes, humming the same four-note cadence at sunset until the gulls wheeled lower to listen.".into(),
-                "Sound is only clockwork written on the air. I left this leaf inside the roaring Foundry and placed the Brass Phonograph in Central Plaza so the glass dome would never whisper her song aloud.".into(),
+                "Sound is only clockwork written on the air. I keep her melody in wax beneath the open sky, lest the glass dome whisper it too freely.".into(),
                 format!(
-                    "Set the four Conservatory pipes in order: begin on {}, move to {}, then {}, and finish on {}. Then draw the brass lever beside the organ.",
+                    "She began always on {}, stepped to {}, lingered on {}, and closed on {} — four voices braided through the dome's brass.",
                     ORGAN_POETIC[self.organ_target[0]],
                     ORGAN_POETIC[self.organ_target[1]],
                     ORGAN_POETIC[self.organ_target[2]],
@@ -475,22 +521,27 @@ impl GameState {
                 ),
             ],
             3 => vec![
-                "On my final evening, I climbed above the spray to this quiet gazebo with my Brass Spyglass. Clouds parted just long enough to show the three wanderers holding court over the Observatory dome.".into(),
+                "On my final evening, I climbed above the spray to this quiet gazebo with my brass lens. Clouds parted just long enough to show the three wanderers holding court over the northern dome.".into(),
                 format!(
-                    "Peer through the Spyglass when the haze thins, and turn the Observatory's rings across the western ramp to match the sky I beheld: guide the outer Ruby Sun toward {}, anchor the middle Sapphire Moon to {}, and turn the inner Emerald Aether toward {}.",
+                    "Above the spray, three wanderers held court in twilight: the Ruby Sun turned toward {}, the Sapphire Moon anchored at {}, and the Emerald Aether resting over {}. Only when the dome mirrors their vigil will the blue vein answer.",
                     COMPASS_POETIC[self.astrolabe_targets[0]].1,
                     COMPASS_POETIC[self.astrolabe_targets[1]].1,
                     COMPASS_POETIC[self.astrolabe_targets[2]].1,
                 ),
-                "Pull the lever to catch the falling starlight — and when the North Chasm chains descend, cross swiftly. The dusk will not wait forever.".into(),
             ],
             4 => vec![
                 "The Grand Chronometer in Central Plaza keeps more than hours: its brass escapement locks the fourth violet conduit to the rhythm of the harbor watch and the moon's pull upon the bay.".into(),
                 format!(
-                    "Set its dial to match {}, and pair it with the exact watch hour and quarter-hour tapped out by the Harbor Semaphore Telegraph down on the Arrival Pier.",
+                    "Its brass escapement waits for {}, married to the watch still tapped in rhythm down by the harbor timbers.",
                     CHRONO_TIDES[self.chrono_target_tide].1
                 ),
-                "Once all four conduits blaze around the Grand Orrery, pause before crossing the North Chasm: each awakened beacon reveals a glowing Roman numeral (I through IV) ordering the four Chrono-Vault seals that guard the Linking Engine.".into(),
+                "When all four veins blaze around the Orrery, study the quiet marks that wake upon their pedestals before crossing the northern chasm.".into(),
+            ],
+            5 => vec![
+                "If you are reading this folded card, you waited long enough in the winter dark to hear how the evergreens keep count.".into(),
+                "Father built the great engines to hold time still, but I strung the boughs so the isle would never forget warmth. Even in a frozen dusk, small lights answer one another.".into(),
+                "The four prisms still remember my winter song, traveler — turn them whenever you wish to change the dusk.".into(),
+                "— Clara Vance, Solstice Eve".into(),
             ],
             _ => Vec::new(),
         }
@@ -499,7 +550,6 @@ impl GameState {
     pub fn reset(&mut self) {
         let backend = self.backend_name.clone();
         let adapter = self.adapter_name.clone();
-        let mfx = self.metalfx_label.clone();
         let muted = self.muted;
         let next_seed = runtime_entropy_seed()
             .wrapping_add(self.puzzle_seed.rotate_left(17) ^ 0x9E37_79B9_7F4A_7C15);
@@ -507,7 +557,6 @@ impl GameState {
         self.started = true;
         self.backend_name = backend;
         self.adapter_name = adapter;
-        self.metalfx_label = mfx;
         self.muted = muted;
     }
 
@@ -532,6 +581,17 @@ impl GameState {
         self.vault_seals == self.vault_target
     }
 
+    pub fn is_yule_aligned(&self) -> bool {
+        self.yule_dials == self.yule_target
+    }
+
+    pub fn sentinel_tree_signal(&self, tree_idx: usize) -> Option<(usize, usize)> {
+        self.yule_sentinel_order
+            .iter()
+            .position(|&ti| ti == tree_idx)
+            .map(|slot| (slot + 1, self.yule_target[slot]))
+    }
+
     pub fn beacon_seal_order(&self, conduit_id: usize) -> usize {
         self.vault_target
             .iter()
@@ -540,7 +600,7 @@ impl GameState {
     }
 
     pub fn pages_found_count(&self) -> usize {
-        self.collected_pages.iter().filter(|&&b| b).count()
+        self.collected_pages[..5].iter().filter(|&&b| b).count()
     }
 
     pub fn foundry_pressures(&self) -> [i32; 3] {
@@ -569,21 +629,12 @@ impl GameState {
     }
 
     pub fn try_lower_bridge(&mut self) -> Result<(), String> {
-        let mut missing = Vec::new();
-        if !self.foundry_solved {
-            missing.push("Boiler Foundry");
-        }
-        if !self.conservatory_solved {
-            missing.push("Conservatory");
-        }
-        if !self.observatory_solved {
-            missing.push("Observatory");
-        }
-        if !self.chrono_solved {
-            missing.push("Grand Chronometer");
-        }
-        if !missing.is_empty() {
-            return Err(format!("The drawbridge chains refuse to stir — still dormant: {}.", missing.join(", ")));
+        if !self.foundry_solved
+            || !self.conservatory_solved
+            || !self.observatory_solved
+            || !self.chrono_solved
+        {
+            return Err("The iron chains strain and fall slack — not all the isle's conduits yet burn.".into());
         }
         self.bridge_lowered = true;
         Ok(())

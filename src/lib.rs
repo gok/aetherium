@@ -1,7 +1,5 @@
 pub mod audio;
 pub mod geometry;
-#[cfg(target_os = "macos")]
-pub mod metalfx;
 pub mod player;
 pub mod renderer;
 pub mod scene;
@@ -24,10 +22,7 @@ use audio::AudioEngine;
 use player::PlayerController;
 use renderer::Renderer;
 use scene::WorldScene;
-use state::{
-    ActiveModal, GameState, InteractAction, JournalTab, PendingMelody, COMPASS_LABELS,
-    ORGAN_NOTES,
-};
+use state::{ActiveModal, GameState, InteractAction, JournalTab, PendingMelody, ORGAN_NOTES};
 use textures::{
     render_astrolabe_readout_rgba, render_beacon_seal_rgba, render_chronometer_dial_rgba,
     render_gauge_rgba, render_pipe_plaque_rgba, render_valve_plaque_rgba, render_vault_seal_rgba,
@@ -383,8 +378,7 @@ impl App {
                     self.audio.play_page();
                     self.state.modal = ActiveModal::Journal { tab: JournalTab::Page(idx) };
                     if is_new {
-                        let pg = &state::JOURNAL_PAGES[idx];
-                        self.state.show_toast(format!("Collected Journal Page {}: {}", pg.numeral, pg.title), 4.2);
+                        self.state.show_toast("Recovered a weathered leaf — tucked into your Journal.", 4.0);
                     }
                 }
             }
@@ -396,24 +390,18 @@ impl App {
                 if self.state.is_foundry_equilibrium() && !self.state.foundry_solved {
                     self.state.foundry_solved = true;
                     self.state.dirty_beacons = true;
-                    self.audio.play_surge();
+                    self.audio.play_carol_deck_the_halls();
                     self.state.show_toast(
-                        format!(
-                            "A warm breath shudders through the copper veins — the Amber Steam Conduit awakens in {}-bar harmony.",
-                            self.state.foundry_target
-                        ),
-                        5.6,
+                        "A deep hum settles through the iron manifold — the amber conduit ignites.",
+                        5.2,
                     );
                     self.check_all_conduits();
                 } else if !self.state.foundry_solved {
                     let p = self.state.foundry_pressures();
                     if p[0] > 7 || p[1] > 7 || p[2] > 7 {
                         self.state.show_toast(
-                            format!(
-                                "The chambers shriek under excess steam (A:{}, B:{}, G:{}) — seek Vance's Forge Covenant across the isle.",
-                                p[0], p[1], p[2]
-                            ),
-                            4.2,
+                            "The pipes shudder under uneven pressure, then hiss into silence.",
+                            4.0,
                         );
                     }
                 }
@@ -422,7 +410,7 @@ impl App {
                 self.state.foundry_valves = [false; 4];
                 self.state.dirty_gauges = true;
                 self.audio.play_steam();
-                self.state.show_toast("Steam hisses into the rafters as all four iron wheels seal shut.", 3.5);
+                self.state.show_toast("Steam hisses into the rafters as the manifold vents.", 3.5);
             }
             InteractAction::CycleOrganPipe(idx) => {
                 let next = (self.state.organ_stops[idx] + 1) % ORGAN_NOTES.len();
@@ -432,15 +420,23 @@ impl App {
                 self.audio.play_organ(ORGAN_NOTES[next].1, 0.55);
             }
             InteractAction::PlayPhonograph => {
-                self.state.pending_melody = Some(PendingMelody {
-                    timer: 0.0,
-                    next_step: 0,
-                    is_target_clue: true,
-                    notes: self.state.organ_target,
-                    step_interval: 0.62,
-                    test_on_finish: false,
-                });
-                self.state.melody_strip = Some((3.4, -1));
+                if self.state.conservatory_solved {
+                    self.audio.play_carol_silent_night();
+                    self.state.show_toast(
+                        "The wax cylinder turns — Clara's winter hymn drifts across the plaza.",
+                        5.2,
+                    );
+                } else {
+                    self.state.pending_melody = Some(PendingMelody {
+                        timer: 0.0,
+                        next_step: 0,
+                        is_target_clue: true,
+                        notes: self.state.organ_target,
+                        step_interval: 0.62,
+                        test_on_finish: false,
+                    });
+                    self.state.melody_strip = Some((3.4, -1));
+                }
             }
             InteractAction::TestOrganChord => {
                 self.audio.play_lever();
@@ -464,27 +460,20 @@ impl App {
                     if !self.state.observatory_solved {
                         self.state.observatory_solved = true;
                         self.state.dirty_beacons = true;
-                        self.audio.play_surge();
-                        self.state.show_toast("Starlight pours through the brass dome — the Sapphire Conduit locks into the Orrery!", 5.6);
+                        self.audio.play_carol_we_three_kings();
+                        self.state.show_toast("Starlight floods the dome as the sapphire conduit awakens.", 5.2);
                         self.check_all_conduits();
                     }
                 } else {
-                    let s = self.state.astrolabe_steps;
-                    self.state.show_toast(
-                        format!(
-                            "The lenses drift out of phase (Solar:{}, Lunar:{}, Aether:{}) — consult the Lookout Spyglass.",
-                            COMPASS_LABELS[s[0]], COMPASS_LABELS[s[1]], COMPASS_LABELS[s[2]]
-                        ),
-                        4.8,
-                    );
+                    self.state.show_toast("The brass rings shudder, then slip out of focus.", 4.0);
                 }
             }
             InteractAction::OpenSpyglass => {
-                self.audio.play_ratchet();
+                self.audio.play_spyglass_chime();
                 self.state.modal = ActiveModal::Spyglass;
             }
             InteractAction::InspectTelegraph => {
-                self.audio.play_ratchet();
+                self.audio.play_harbor_bells();
                 self.state.modal = ActiveModal::Telegraph;
             }
             InteractAction::CycleChronoHour => {
@@ -509,12 +498,12 @@ impl App {
                         self.state.chrono_solved = true;
                         self.state.dirty_chrono = true;
                         self.state.dirty_beacons = true;
-                        self.audio.play_surge();
-                        self.state.show_toast("The brass escapement rings like a harbor bell — the Violet Chrono Conduit awakens!", 5.8);
+                        self.audio.play_carol_of_the_bells();
+                        self.state.show_toast("A harbor bell rings from within the brass — the violet conduit awakens.", 5.4);
                         self.check_all_conduits();
                     }
                 } else {
-                    self.state.show_toast("The escapement catches out of phase — pair the Arrival Pier Semaphore watch with Observatory Page V's tide.", 5.0);
+                    self.state.show_toast("The escapement catches against a hidden pawl and refuses to chime.", 4.2);
                 }
             }
             InteractAction::CycleVaultSeal(idx) => {
@@ -525,30 +514,67 @@ impl App {
                     if self.state.is_vault_aligned() {
                         self.state.vault_unlocked = true;
                         self.state.dirty_vault = [true; 4];
-                        self.audio.play_surge();
-                        self.state.show_toast("The four Chrono-Vault seals shatter in unison — the Aetherium Linking Engine stands unsealed!", 6.2);
+                        self.audio.play_carol_god_rest_ye_merry();
+                        self.state.show_toast("The four seals fracture in a shower of violet sparks.", 5.6);
                     }
+                }
+            }
+            InteractAction::CycleYuleDial(slot) => {
+                if !self.state.yule_solved {
+                    let next = (self.state.yule_dials[slot] + 1) % 5;
+                    self.state.yule_dials[slot] = next;
+                    self.audio.play_yule_chime(state::YULE_COLORS[next].2);
+                    if self.state.is_yule_aligned() {
+                        self.state.yule_solved = true;
+                        self.state.collected_pages[5] = true;
+                        self.state.yule_pattern = 0;
+                        self.audio.play_carol_o_christmas_tree();
+                        self.state.show_toast(
+                            "Solstice light ripples across the evergreens as a brass clasp springs open beneath the boughs — the four prisms hum with fresh resonance.",
+                            6.4,
+                        );
+                    }
+                } else {
+                    let next_pat = (self.state.yule_pattern + 1) % state::YULE_PATTERNS.len();
+                    self.state.yule_pattern = next_pat;
+                    let (name, _) = state::YULE_PATTERNS[next_pat];
+                    self.audio.play_yule_pattern_carol(next_pat);
+                    self.state.show_toast(format!("The lights shift — {name}."), 3.6);
+                }
+                self.scene.update_labels(&self.state);
+            }
+            InteractAction::InspectYuleBox => {
+                if self.state.yule_solved {
+                    self.audio.play_carol_o_christmas_tree();
+                    self.state.modal = ActiveModal::Journal { tab: JournalTab::Page(5) };
+                    self.sync_modal_transition(false);
+                } else {
+                    self.audio.play_ratchet();
+                    self.state.show_toast(
+                        "The brass clasp holds fast, humming faintly with the winter wind.",
+                        4.2,
+                    );
                 }
             }
             InteractAction::PullMasterIgnition => match self.state.try_lower_bridge() {
                 Ok(()) => {
                     self.audio.play_lever();
                     self.audio.play_bridge();
-                    self.state.show_toast("Great iron chains groan across the chasm — the North Sanctum Drawbridge descends into the mist!", 5.8);
+                    self.state.show_toast("Iron chains groan across the northern chasm as the drawbridge descends.", 5.4);
                 }
                 Err(msg) => {
                     self.audio.play_error();
-                    self.state.show_toast(msg, 4.5);
+                    self.state.show_toast(msg, 4.2);
                 }
             },
             InteractAction::ActivateLinkingEngine => {
                 if !self.state.vault_unlocked {
                     self.audio.play_error();
-                    self.state.show_toast("The Aether containment cage holds fast — set the four Vault Resonators to match the glowing Roman numerals on the awakened Orrery beacons in Central Plaza.", 6.0);
+                    self.state.show_toast("The violet ward hums untouched — four seals still bind the chamber.", 4.6);
                 } else if !self.state.awakened {
                     self.state.awakened = true;
                     self.state.awakened_timer = 0.0;
-                    self.audio.play_finale();
+                    self.audio.play_carol_joy_to_the_world();
                     self.state.show_toast("The Chrono-Vault blazes with dawn — the Aetherium Linking Engine opens the threshold!", 4.8);
                 }
             }
@@ -559,7 +585,7 @@ impl App {
 
     fn check_all_conduits(&mut self) {
         if self.state.conduits_lit_count() == 4 {
-            self.state.show_toast("All four conduits blaze toward the Orrery! Note each beacon's glowing seal, then pull the Master Ignition lever.", 6.4);
+            self.state.show_toast("A deep harmonic thrums across the plaza as all four conduits ignite.", 5.6);
         }
     }
 
@@ -621,19 +647,12 @@ impl App {
                 if !self.state.conservatory_solved {
                     self.state.conservatory_solved = true;
                     self.state.dirty_beacons = true;
-                    self.audio.play_surge();
+                    self.audio.play_carol_silent_night();
                     self.state.show_toast("Emerald light floods the glass dome — Clara's cadence rings across the bay!", 5.6);
                     self.check_all_conduits();
                 }
             } else {
-                let played = self.state.organ_stops.map(|i| ORGAN_NOTES[i].0).join(" - ");
-                self.state.show_toast(
-                    format!(
-                        "The pipes answer [{}] — listen to the Brass Phonograph in Central Plaza or Vance's third leaf in the Foundry.",
-                        played
-                    ),
-                    4.8,
-                );
+                self.state.show_toast("A dissonant chord echoes beneath the glass dome, then fades.", 4.2);
             }
         }
 
@@ -817,7 +836,7 @@ impl App {
         }
         if ui_actions.toggle_mute {
             self.state.muted = !self.state.muted;
-            self.audio.muted = self.state.muted;
+            self.audio.set_muted(self.state.muted);
         }
         sync_modal_transition_inner(
             Some(&gpu.window),
@@ -846,7 +865,7 @@ impl App {
         };
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // 1. 3D Scene Pass (Metal / MetalFX / WebGPU)
+        // 1. 3D Scene Pass (Metal / WebGPU)
         gpu.renderer.render_scene(&view, &frame_u, &draws);
 
         let mut encoder = gpu.renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -932,7 +951,6 @@ impl ApplicationHandler<AppEvent> for App {
                 Ok(gpu) => {
                     self.state.backend_name = gpu.renderer.backend_name.clone();
                     self.state.adapter_name = gpu.renderer.adapter_name.clone();
-                    self.state.metalfx_label = gpu.renderer.metalfx_status_label();
                     self.gpu = Some(gpu);
                 }
                 Err(e) => {
@@ -1054,7 +1072,6 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::Resized(sz) => {
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize(sz);
-                    self.state.metalfx_label = gpu.renderer.metalfx_status_label();
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -1093,17 +1110,7 @@ impl ApplicationHandler<AppEvent> for App {
                                 }
                                 KeyCode::KeyM if !ke.repeat => {
                                     self.state.muted = !self.state.muted;
-                                    self.audio.muted = self.state.muted;
-                                }
-                                #[cfg(target_os = "macos")]
-                                KeyCode::KeyF if !ke.repeat => {
-                                    if let Some(gpu) = &mut self.gpu {
-                                        let next = !gpu.renderer.metalfx_enabled;
-                                        gpu.renderer.set_metalfx_enabled(next);
-                                        let lbl = gpu.renderer.metalfx_status_label();
-                                        self.state.metalfx_label = lbl.clone();
-                                        self.state.show_toast(format!("Upscaling: {lbl}"), 3.2);
-                                    }
+                                    self.audio.set_muted(self.state.muted);
                                 }
                                 KeyCode::Escape if !ke.repeat => {
                                     if !matches!(self.state.modal, ActiveModal::None) {
@@ -1326,100 +1333,6 @@ pub fn run_smoke_test() -> Result<(), String> {
             w * h,
             varied
         );
-
-        #[cfg(target_os = "macos")]
-        {
-            let (mw, mh) = (1280u32, 720u32);
-            renderer.set_metalfx_enabled(true);
-            renderer.ensure_depth_size(mw, mh);
-            let mfx_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("smoke-metalfx-color"),
-                size: wgpu::Extent3d { width: mw, height: mh, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: fmt,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            let mfx_view = mfx_tex.create_view(&wgpu::TextureViewDescriptor::default());
-            let mproj = Mat4::perspective_rh(62.0_f32.to_radians(), mw as f32 / mh as f32, 0.15, 340.0);
-            let (mfu, mdraws) = scene.build_frame(&state, 1.25, mproj * view, cam_pos, None);
-            renderer.render_scene(&mfx_view, &mfu, &mdraws);
-            let bpr = mw * 4;
-            let mbuf = renderer.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("smoke-metalfx-read"),
-                size: (bpr * mh) as u64,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            let mut enc = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("smoke-mfx-copy") });
-            enc.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &mfx_tex,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &mbuf,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(bpr),
-                        rows_per_image: Some(mh),
-                    },
-                },
-                wgpu::Extent3d { width: mw, height: mh, depth_or_array_layers: 1 },
-            );
-            renderer.queue.submit(Some(enc.finish()));
-            let mslice = mbuf.slice(..);
-            let (mtx, mrx) = std::sync::mpsc::channel();
-            mslice.map_async(wgpu::MapMode::Read, move |res| {
-                let _ = mtx.send(res);
-            });
-            renderer.device.poll(wgpu::Maintain::Wait);
-            mrx.recv().map_err(|e| format!("recv error: {e}"))?.map_err(|e| format!("map error: {e}"))?;
-            let mdata = mslice.get_mapped_range();
-            let mut mnz = 0usize;
-            let mfirst = [mdata[0], mdata[1], mdata[2]];
-            let mut mvaried = false;
-            let mut min_rgb = [255u8; 3];
-            let mut sum_rgb = [0u64; 3];
-            for px in mdata.chunks_exact(4) {
-                if px[0] > 0 || px[1] > 0 || px[2] > 0 { mnz += 1; }
-                if px[0] != mfirst[0] || px[1] != mfirst[1] || px[2] != mfirst[2] { mvaried = true; }
-                for c in 0..3 {
-                    min_rgb[c] = min_rgb[c].min(px[c]);
-                    sum_rgb[c] += px[c] as u64;
-                }
-            }
-            let total_px = (mw * mh) as usize;
-            let avg_rgb = [
-                sum_rgb[0] as f64 / total_px as f64,
-                sum_rgb[1] as f64 / total_px as f64,
-                sum_rgb[2] as f64 / total_px as f64,
-            ];
-            drop(mdata);
-            mbuf.unmap();
-            let usages = renderer.metalfx_required_usages();
-            let pct = mnz as f64 * 100.0 / total_px as f64;
-            println!(
-                "METALFX_SMOKE_OK: {} | nonzero={}/{} ({:.2}%) varied={} | min_rgb={:?} avg_rgb=({:.1},{:.1},{:.1}) | required_usages={:?}",
-                renderer.metalfx_status_label(),
-                mnz,
-                total_px,
-                pct,
-                mvaried,
-                min_rgb,
-                avg_rgb[0],
-                avg_rgb[1],
-                avg_rgb[2],
-                usages
-            );
-            if pct <= 95.0 || !mvaried {
-                return Err(format!("MetalFX frame anomaly (nonzero={mnz}/{total_px} = {pct:.2}%, varied={mvaried})"));
-            }
-        }
         Ok(())
     })
 }
@@ -1446,49 +1359,46 @@ pub fn run_bench() -> Result<(), String> {
         let target = Vec3::new(-28.0, 8.5, 4.0);
 
         for &(w, h) in &[(1920u32, 1080u32), (2560u32, 1520u32)] {
-            for &mfx in &[false, true] {
-                renderer.set_metalfx_enabled(mfx);
-                renderer.ensure_depth_size(w, h);
-                let color_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("bench-color"),
-                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: fmt,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                });
-                let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
-                let aspect = w as f32 / h as f32;
-                let proj = Mat4::perspective_rh(62.0_f32.to_radians(), aspect, 0.15, 340.0);
-                let view = Mat4::look_at_rh(cam_pos, target, Vec3::Y);
-                let vp = proj * view;
+            renderer.ensure_depth_size(w, h);
+            let color_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("bench-color"),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: fmt,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let aspect = w as f32 / h as f32;
+            let proj = Mat4::perspective_rh(62.0_f32.to_radians(), aspect, 0.15, 340.0);
+            let view = Mat4::look_at_rh(cam_pos, target, Vec3::Y);
+            let vp = proj * view;
 
-                // Warmup
-                for i in 0..5 {
-                    let (frame_u, draws) = scene.build_frame(&state, 2.0 + i as f32 * 0.016, vp, cam_pos, None);
-                    renderer.render_scene(&color_view, &frame_u, &draws);
-                    renderer.device.poll(wgpu::Maintain::Wait);
-                }
-
-                // Timed batch of 30 frames
-                let t0 = Instant::now();
-                let frames = 30usize;
-                for i in 0..frames {
-                    let (frame_u, draws) = scene.build_frame(&state, 3.0 + i as f32 * 0.016, vp, cam_pos, None);
-                    renderer.render_scene(&color_view, &frame_u, &draws);
-                    renderer.device.poll(wgpu::Maintain::Wait);
-                }
-                let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                let avg_ms = elapsed_ms / frames as f64;
-                let fps = 1000.0 / avg_ms;
-                let (total, sh, op, tr, st) = renderer.last_frame_stats;
-                println!(
-                    "METAL_BENCH_OK: {} | {}x{} [{}] | {:.2} ms/frame ({:.1} FPS) | draws total={} shadow={} opaque={} trans={} steam={}",
-                    renderer.adapter_name, w, h, renderer.metalfx_status_label(), avg_ms, fps, total, sh, op, tr, st
-                );
+            // Warmup
+            for i in 0..5 {
+                let (frame_u, draws) = scene.build_frame(&state, 2.0 + i as f32 * 0.016, vp, cam_pos, None);
+                renderer.render_scene(&color_view, &frame_u, &draws);
+                renderer.device.poll(wgpu::Maintain::Wait);
             }
+
+            // Timed batch of 30 frames
+            let t0 = Instant::now();
+            let frames = 30usize;
+            for i in 0..frames {
+                let (frame_u, draws) = scene.build_frame(&state, 3.0 + i as f32 * 0.016, vp, cam_pos, None);
+                renderer.render_scene(&color_view, &frame_u, &draws);
+                renderer.device.poll(wgpu::Maintain::Wait);
+            }
+            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let avg_ms = elapsed_ms / frames as f64;
+            let fps = 1000.0 / avg_ms;
+            let (total, sh, op, tr, st) = renderer.last_frame_stats;
+            println!(
+                "METAL_BENCH_OK: {} | {}x{} | {:.2} ms/frame ({:.1} FPS) | draws total={} shadow={} opaque={} trans={} steam={}",
+                renderer.adapter_name, w, h, avg_ms, fps, total, sh, op, tr, st
+            );
         }
         Ok(())
     })

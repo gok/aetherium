@@ -54,10 +54,12 @@ pub enum TexId {
     VaultSeal1,
     VaultSeal2,
     VaultSeal3,
+    PineFrond,
+    PineBark,
 }
 
 impl TexId {
-    pub const COUNT: usize = 48;
+    pub const COUNT: usize = 50;
 
     pub const fn all() -> [TexId; Self::COUNT] {
         [
@@ -109,6 +111,8 @@ impl TexId {
             Self::VaultSeal1,
             Self::VaultSeal2,
             Self::VaultSeal3,
+            Self::PineFrond,
+            Self::PineBark,
         ]
     }
 }
@@ -297,6 +301,92 @@ pub fn build_mipmaps(w: u32, h: u32, base: &[u8], is_normal: bool) -> Vec<(u32, 
                 }
             }
         }
+        levels.push((nw, nh, next));
+        cw = nw;
+        ch = nh;
+    }
+    levels
+}
+
+/// Generates a mipmap pyramid for alpha-cutout foliage that preserves the level-0
+/// silhouette coverage (fraction of texels with alpha >= 112) and weights RGB by alpha
+/// so distant spruce boughs stay lush instead of thinning away or darkening.
+pub fn build_mipmaps_alpha_coverage(w: u32, h: u32, base: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
+    let thresh = 112.0_f32;
+    let total0 = (w * h).max(1) as f32;
+    let target_cov = base
+        .chunks_exact(4)
+        .filter(|px| px[3] as f32 >= thresh)
+        .count() as f32
+        / total0;
+
+    let mut levels = Vec::new();
+    levels.push((w, h, base.to_vec()));
+    let mut cw = w;
+    let mut ch = h;
+    while cw > 1 || ch > 1 {
+        let nw = (cw / 2).max(1);
+        let nh = (ch / 2).max(1);
+        let prev = &levels.last().unwrap().2;
+        let mut next = vec![0u8; (nw * nh * 4) as usize];
+        let mut raw_alphas = vec![0.0_f32; (nw * nh) as usize];
+        for y in 0..nh {
+            for x in 0..nw {
+                let x0 = (x * 2).min(cw - 1);
+                let x1 = (x0 + 1).min(cw - 1);
+                let y0 = (y * 2).min(ch - 1);
+                let y1 = (y0 + 1).min(ch - 1);
+                let mut w_rgb = [0.0_f32; 3];
+                let mut w_sum = 0.0_f32;
+                let mut f_rgb = [0.0_f32; 3];
+                let mut a_sum = 0.0_f32;
+                for &(sx, sy) in &[(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
+                    let i = ((sy * cw + sx) * 4) as usize;
+                    let a = prev[i + 3] as f32;
+                    a_sum += a;
+                    for c in 0..3 {
+                        let v = prev[i + c] as f32;
+                        f_rgb[c] += v;
+                        if a > 0.0 {
+                            w_rgb[c] += v * a;
+                        }
+                    }
+                    if a > 0.0 {
+                        w_sum += a;
+                    }
+                }
+                let out_idx = (y * nw + x) as usize;
+                let out_i = out_idx * 4;
+                if w_sum > 0.0 {
+                    for c in 0..3 {
+                        next[out_i + c] = (w_rgb[c] / w_sum).round().clamp(0.0, 255.0) as u8;
+                    }
+                } else {
+                    for c in 0..3 {
+                        next[out_i + c] = (f_rgb[c] * 0.25).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+                raw_alphas[out_idx] = a_sum * 0.25;
+            }
+        }
+
+        let mut lo = 0.8_f32;
+        let mut hi = 3.2_f32;
+        let total = (nw * nh).max(1) as f32;
+        for _ in 0..8 {
+            let mid = (lo + hi) * 0.5;
+            let cov = raw_alphas.iter().filter(|&&a| (a * mid).min(255.0) >= thresh).count() as f32 / total;
+            if cov < target_cov {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let scale = (lo + hi) * 0.5;
+        for (idx, &raw_a) in raw_alphas.iter().enumerate() {
+            next[idx * 4 + 3] = (raw_a * scale).round().clamp(0.0, 255.0) as u8;
+        }
+
         levels.push((nw, nh, next));
         cw = nw;
         ch = nh;
@@ -786,9 +876,9 @@ fn make_foliage() -> TextureSet {
             let clump = tile_fbm(u, v, 7, 3, 727);
             let frond = (spray1.max(spray2) * 0.65 + needle * 0.35) * lerp(0.55, 1.15, clump);
 
-            let r = lerp(0.04, 0.14, frond);
-            let g = lerp(0.11, 0.28, frond);
-            let b = lerp(0.07, 0.17, frond);
+            let r = lerp(0.022, 0.095, frond);
+            let g = lerp(0.165, 0.440, frond);
+            let b = lerp(0.055, 0.165, frond);
             let i = (y * w + x) as usize;
             heights[i] = (0.18 + frond * 0.76).clamp(0.0, 1.0);
             albedo[i * 4] = to_u8(r);
@@ -798,6 +888,395 @@ fn make_foliage() -> TextureSet {
         }
     }
     let normal = height_to_normal(&heights, w, h, 3.8);
+    TextureSet { width: w, height: h, albedo, normal }
+}
+
+#[inline]
+fn frond_hash(seed: u32) -> f32 {
+    let mut x = seed.wrapping_mul(747796405).wrapping_add(2891336453);
+    x = ((x >> ((x >> 28).wrapping_add(4))) ^ x).wrapping_mul(277803737);
+    x ^= x >> 22;
+    (x & 0x00ff_ffff) as f32 / 16_777_215.0
+}
+
+fn make_pine_bark() -> TextureSet {
+    let (w, h) = (512u32, 512u32);
+    let mut albedo = vec![0u8; (w * h * 4) as usize];
+    let mut heights = vec![0.4_f32; (w * h) as usize];
+    for y in 0..h {
+        let v = y as f32 / h as f32;
+        for x in 0..w {
+            let u = x as f32 / w as f32;
+            let warp = tile_fbm(u, v, 4, 4, 811) * 0.14;
+            let ridge_src = tile_fbm(u * 14.0 + warp * 0.6, v * 2.5, 16, 4, 821);
+            let plate_break = tile_fbm(u * 4.5, v * 8.0 + warp * 0.8, 8, 3, 829);
+            let fine = tile_fbm(u * 20.0, v * 10.0, 24, 3, 839);
+            let furrow = smooth_t(((ridge_src * 0.72 + plate_break * 0.28) - 0.24) / 0.56);
+            let scale_cracks = smooth_t((tile_noise(u * 9.0, v * 18.0, 24, 853) - 0.18) / 0.55);
+            let h_val = (0.08 + 0.84 * furrow * (0.68 + 0.32 * scale_cracks) + (fine - 0.5) * 0.12).clamp(0.0, 1.0);
+
+            // Deep charcoal-cinnamon fissures, scaly gray-brown outer bark plates, subtle lichen flecks
+            let inner = [0.24_f32, 0.12, 0.06];
+            let outer = [lerp(0.16, 0.29, plate_break), lerp(0.12, 0.22, plate_break), lerp(0.09, 0.16, plate_break)];
+            let mut r = lerp(inner[0] * lerp(0.45, 0.95, fine), outer[0], furrow);
+            let mut g = lerp(inner[1] * lerp(0.45, 0.95, fine), outer[1], furrow);
+            let mut b = lerp(inner[2] * lerp(0.45, 0.95, fine), outer[2], furrow);
+
+            let lichen = smooth_t(((tile_fbm(u * 3.0, v * 3.0, 10, 3, 863) - 0.66) / 0.20).clamp(0.0, 1.0)) * furrow;
+            r = lerp(r, 0.22, lichen * 0.55);
+            g = lerp(g, 0.28, lichen * 0.55);
+            b = lerp(b, 0.21, lichen * 0.55);
+
+            let i = (y * w + x) as usize;
+            heights[i] = h_val;
+            albedo[i * 4] = to_u8(r);
+            albedo[i * 4 + 1] = to_u8(g);
+            albedo[i * 4 + 2] = to_u8(b);
+            albedo[i * 4 + 3] = 255;
+        }
+    }
+    let normal = height_to_normal(&heights, w, h, 5.2);
+    TextureSet { width: w, height: h, albedo, normal }
+}
+
+fn make_pine_frond() -> TextureSet {
+    let (w, h) = (1024u32, 1024u32);
+    let iw = w as i32;
+    let ih = h as i32;
+    let bmin = 12i32;
+    let bmax_x = iw - 13;
+    let bmax_y = ih - 13;
+    let mut albedo = vec![0u8; (w * h * 4) as usize];
+    let mut heights = vec![0.15_f32; (w * h) as usize];
+
+    struct TwigSeg {
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        bend: f32,
+        r0: f32,
+        r1: f32,
+        needle_scale: f32,
+        seed: u32,
+    }
+
+    let eval_twig = |seg: &TwigSeg, t: f32| -> (f32, f32, f32, f32) {
+        let dx = seg.x1 - seg.x0;
+        let dy = seg.y1 - seg.y0;
+        let len = dx.hypot(dy).max(1e-4);
+        let nx = -dy / len;
+        let ny = dx / len;
+        let arch = (t * PI).sin() * seg.bend;
+        let x = seg.x0 + dx * t + nx * arch;
+        let y = seg.y0 + dy * t + ny * arch;
+        let d_arch = (t * PI).cos() * PI * seg.bend;
+        let tx = dx + nx * d_arch;
+        let ty = dy + ny * d_arch;
+        let tlen = tx.hypot(ty).max(1e-4);
+        (x, y, tx / tlen, ty / tlen)
+    };
+
+    let paint_twig = |buf: &mut [u8], hbuf: &mut [f32], seg: &TwigSeg| {
+        let dx = seg.x1 - seg.x0;
+        let dy = seg.y1 - seg.y0;
+        let len = dx.hypot(dy);
+        let steps = (len * 1.1).ceil().max(4.0) as u32;
+        for s in 0..=steps {
+            let t = s as f32 / steps as f32;
+            let (cx, cy, _, _) = eval_twig(seg, t);
+            let rad = lerp(seg.r0, seg.r1, t);
+            let pad = rad.ceil() as i32 + 1;
+            let bx0 = (cx.floor() as i32 - pad).max(bmin);
+            let bx1 = (cx.ceil() as i32 + pad).min(bmax_x);
+            let by0 = (cy.floor() as i32 - pad).max(bmin);
+            let by1 = (cy.ceil() as i32 + pad).min(bmax_y);
+            let bark_v = frond_hash(seg.seed.wrapping_add(s.wrapping_mul(17)));
+            let r_col = lerp(0.18, 0.30, bark_v);
+            let g_col = lerp(0.10, 0.17, bark_v);
+            let b_col = lerp(0.055, 0.095, bark_v);
+            for py in by0..=by1 {
+                for px in bx0..=bx1 {
+                    let d = (px as f32 - cx).hypot(py as f32 - cy);
+                    if d <= rad + 0.35 {
+                        let cross = (1.0 - (d / rad.max(0.5)).powi(2)).max(0.0).sqrt();
+                        let idx = (py as u32 * w + px as u32) as usize;
+                        buf[idx * 4] = to_u8(r_col * (0.76 + 0.28 * cross));
+                        buf[idx * 4 + 1] = to_u8(g_col * (0.76 + 0.28 * cross));
+                        buf[idx * 4 + 2] = to_u8(b_col * (0.76 + 0.28 * cross));
+                        buf[idx * 4 + 3] = 255;
+                        hbuf[idx] = hbuf[idx].max(lerp(0.46, 0.66, cross));
+                    }
+                }
+            }
+        }
+        // Tiny reddish-brown terminal shoot bud at twig apex
+        let pad = 4i32;
+        let bx0 = (seg.x1.floor() as i32 - pad).max(bmin);
+        let bx1 = (seg.x1.ceil() as i32 + pad).min(bmax_x);
+        let by0 = (seg.y1.floor() as i32 - pad).max(bmin);
+        let by1 = (seg.y1.ceil() as i32 + pad).min(bmax_y);
+        for py in by0..=by1 {
+            for px in bx0..=bx1 {
+                if (px as f32 - seg.x1).hypot(py as f32 - seg.y1) <= 3.2 {
+                    let idx = (py as u32 * w + px as u32) as usize;
+                    buf[idx * 4] = to_u8(0.34);
+                    buf[idx * 4 + 1] = to_u8(0.16);
+                    buf[idx * 4 + 2] = to_u8(0.08);
+                    buf[idx * 4 + 3] = 255;
+                    hbuf[idx] = 0.72;
+                }
+            }
+        }
+    };
+
+    let paint_needle = |buf: &mut [u8],
+                        hbuf: &mut [f32],
+                        x0: f32,
+                        y0: f32,
+                        dir_x: f32,
+                        dir_y: f32,
+                        len: f32,
+                        half_w: f32,
+                        curve: f32,
+                        c_base: [f32; 3],
+                        c_tip: [f32; 3],
+                        h_val: f32| {
+        let perp_x = -dir_y;
+        let perp_y = dir_x;
+        let ex = x0 + dir_x * len + perp_x * curve;
+        let ey = y0 + dir_y * len + perp_y * curve;
+        let mx = x0 + dir_x * len * 0.5 + perp_x * curve * 0.6;
+        let my = y0 + dir_y * len * 0.5 + perp_y * curve * 0.6;
+        let pad = half_w.ceil() as i32 + 1;
+        let min_x = (x0.min(ex).min(mx).floor() as i32 - pad).max(bmin);
+        let max_x = (x0.max(ex).max(mx).ceil() as i32 + pad).min(bmax_x);
+        let min_y = (y0.min(ey).min(my).floor() as i32 - pad).max(bmin);
+        let max_y = (y0.max(ey).max(my).ceil() as i32 + pad).min(bmax_y);
+        let inv_len = 1.0 / len.max(1e-4);
+
+        for py in min_y..=max_y {
+            let vy = py as f32 - y0;
+            for px in min_x..=max_x {
+                let vx = px as f32 - x0;
+                let u = (vx * dir_x + vy * dir_y) * inv_len;
+                if u < -0.02 || u > 1.02 {
+                    continue;
+                }
+                let uc = u.clamp(0.0, 1.0);
+                let lat = vx * perp_x + vy * perp_y - curve * uc * uc;
+                let taper = (1.0 - uc.powf(1.5)).max(0.0);
+                let hw = half_w * (0.24 + 0.76 * taper);
+                let ad = lat.abs();
+                if ad <= hw + 0.25 {
+                    let cross = (1.0 - ad / hw.max(0.35)).clamp(0.0, 1.0);
+                    let idx = (py as u32 * w + px as u32) as usize;
+                    let nr = lerp(c_base[0], c_tip[0], uc);
+                    let ng = lerp(c_base[1], c_tip[1], uc);
+                    let nb = lerp(c_base[2], c_tip[2], uc);
+                    let shade = 0.85 + 0.20 * cross;
+                    buf[idx * 4] = to_u8(nr * shade);
+                    buf[idx * 4 + 1] = to_u8(ng * shade);
+                    buf[idx * 4 + 2] = to_u8(nb * shade);
+                    buf[idx * 4 + 3] = 255;
+                    hbuf[idx] = h_val * (0.72 + 0.28 * cross);
+                }
+            }
+        }
+    };
+
+    let populate_twig_needles = |buf: &mut [u8], hbuf: &mut [f32], seg: &TwigSeg, upper: bool| {
+        let len = (seg.x1 - seg.x0).hypot(seg.y1 - seg.y0);
+        let n_steps = (len / 2.6).max(6.0) as u32;
+        for s in 0..=n_steps {
+            let t = s as f32 / n_steps as f32;
+            let (px, py, tx, ty) = eval_twig(seg, t);
+            let base_ang = ty.atan2(tx);
+            let tip_taper = if t > 0.80 { 1.0 - (t - 0.80) * 2.2 } else { 1.0 };
+            let stem_seed = seg.seed.wrapping_add(s.wrapping_mul(31)).wrapping_add(if upper { 9001 } else { 0 });
+
+            // Left & right crisp sub-millimeter Sitka spruce needles (24°..68° forward from twig)
+            for (side_i, &side) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+                let sd = stem_seed.wrapping_add((side_i as u32 + 1).wrapping_mul(131));
+                let r0 = frond_hash(sd);
+                let r1 = frond_hash(sd.wrapping_add(7));
+                let r2 = frond_hash(sd.wrapping_add(19));
+                let r3 = frond_hash(sd.wrapping_add(41));
+                let splay = (24.0 + r0 * 44.0).to_radians() * side;
+                let na = base_ang + splay;
+                let nlen = lerp(26.0, 58.0, r1) * seg.needle_scale * tip_taper.max(0.38);
+                let nhw = lerp(1.1, 1.9, r2);
+                let ncurve = (r3 - 0.5) * 6.5 * side;
+                if upper {
+                    let bright_tip = frond_hash(sd.wrapping_add(73)) > 0.78;
+                    let c_base = [0.028 + r0 * 0.014, 0.165 + r1 * 0.042, 0.064 + r2 * 0.020];
+                    let c_tip = if bright_tip {
+                        [0.140, 0.415, 0.215] // pale silvery-blue new-growth shoot tip
+                    } else {
+                        [0.105 + r0 * 0.02, 0.355 + r2 * 0.04, 0.142 + r1 * 0.025]
+                    };
+                    let hv = lerp(0.68, 0.99, r3);
+                    paint_needle(buf, hbuf, px, py, na.cos(), na.sin(), nlen, nhw, ncurve, c_base, c_tip, hv);
+                } else {
+                    let c_base = [0.009, 0.048, 0.020];
+                    let c_tip = [0.026 + r0 * 0.01, 0.125 + r1 * 0.02, 0.048 + r2 * 0.01];
+                    let hv = lerp(0.24, 0.40, r3);
+                    paint_needle(buf, hbuf, px, py, na.cos(), na.sin(), nlen * 1.06, nhw * 1.12, ncurve, c_base, c_tip, hv);
+                }
+            }
+
+            // Forward top-ridge needle (±14°)
+            if upper || (s % 2 == 0) {
+                let sd = stem_seed.wrapping_add(509);
+                let r0 = frond_hash(sd);
+                let r1 = frond_hash(sd.wrapping_add(13));
+                let r2 = frond_hash(sd.wrapping_add(29));
+                let na = base_ang + (r0 - 0.5) * 28.0_f32.to_radians();
+                let nlen = lerp(24.0, 48.0, r1) * seg.needle_scale * tip_taper.max(0.40);
+                let nhw = lerp(1.05, 1.75, r2);
+                if upper {
+                    let c_base = [0.036, 0.185, 0.072];
+                    let c_tip = if r2 > 0.72 { [0.142, 0.420, 0.218] } else { [0.112, 0.368, 0.148] };
+                    paint_needle(buf, hbuf, px, py, na.cos(), na.sin(), nlen, nhw, (r0 - 0.5) * 4.2, c_base, c_tip, lerp(0.76, 0.99, r1));
+                } else {
+                    paint_needle(buf, hbuf, px, py, na.cos(), na.sin(), nlen, nhw, (r0 - 0.5) * 3.4, [0.009, 0.048, 0.020], [0.026, 0.122, 0.046], 0.30);
+                }
+            }
+        }
+    };
+
+    // 1024x1024 Sitka spruce bough skeleton (2x scaled): main spine + 8 lateral pairs + secondary twigs
+    let mut twigs: Vec<TwigSeg> = Vec::with_capacity(64);
+    let main_spine = TwigSeg {
+        x0: 512.0,
+        y0: 1004.0,
+        x1: 512.0,
+        y1: 44.0,
+        bend: 9.0,
+        r0: 14.4,
+        r1: 3.2,
+        needle_scale: 0.96,
+        seed: 101,
+    };
+    let lateral_ts: [f32; 8] = [0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77, 0.88];
+    let lateral_lens: [f32; 8] = [348.0, 390.0, 372.0, 336.0, 292.0, 236.0, 172.0, 104.0];
+    let mut lateral_indices: Vec<(usize, usize)> = Vec::new();
+
+    for (pi, (&lt, &ll)) in lateral_ts.iter().zip(lateral_lens.iter()).enumerate() {
+        let splay_deg = lerp(55.0, 29.0, pi as f32 / 7.0);
+        for (si, &side) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+            let sd = 1000u32 + (pi as u32) * 97 + (si as u32) * 43;
+            let stag = (si as f32 - 0.5) * 0.028;
+            let t_attach = (lt + stag).clamp(0.08, 0.91);
+            let (ax, ay, _, _) = eval_twig(&main_spine, t_attach);
+            let jitter_deg = (frond_hash(sd) - 0.5) * 7.0;
+            let ang = -std::f32::consts::FRAC_PI_2 + (splay_deg + jitter_deg).to_radians() * side;
+            let seg_len = ll * lerp(0.92, 1.06, frond_hash(sd + 5));
+            let ex = (ax + ang.cos() * seg_len).clamp(52.0, 972.0);
+            let ey = (ay + ang.sin() * seg_len).clamp(48.0, 976.0);
+            let seg = TwigSeg {
+                x0: ax,
+                y0: ay,
+                x1: ex,
+                y1: ey,
+                bend: side * (12.0 + frond_hash(sd + 9) * 16.0),
+                r0: lerp(8.4, 4.0, pi as f32 / 7.0),
+                r1: 2.0,
+                needle_scale: lerp(0.96, 0.72, pi as f32 / 7.0),
+                seed: sd,
+            };
+            let idx = twigs.len();
+            twigs.push(seg);
+            lateral_indices.push((idx, pi));
+        }
+    }
+
+    let mut sub_twigs: Vec<TwigSeg> = Vec::with_capacity(48);
+    for &(l_idx, pi) in &lateral_indices {
+        if pi >= 6 {
+            continue;
+        }
+        let parent = &twigs[l_idx];
+        let p_pairs = if pi < 3 { 3 } else { 2 };
+        for sp in 0..p_pairs {
+            let pt = lerp(0.28, 0.74, sp as f32 / (p_pairs - 1).max(1) as f32);
+            let (ax, ay, tx, ty) = eval_twig(parent, pt);
+            let base_ang = ty.atan2(tx);
+            for (si, &side) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+                let sd = 4000u32 + (l_idx as u32) * 193 + (sp as u32) * 53 + (si as u32) * 19;
+                let splay = lerp(34.0, 46.0, frond_hash(sd)).to_radians() * side;
+                let slen = lerp(88.0, 176.0, frond_hash(sd + 3)) * (1.0 - pi as f32 * 0.10) * (1.0 - pt * 0.30);
+                let ex = (ax + (base_ang + splay).cos() * slen).clamp(48.0, 976.0);
+                let ey = (ay + (base_ang + splay).sin() * slen).clamp(44.0, 980.0);
+                sub_twigs.push(TwigSeg {
+                    x0: ax,
+                    y0: ay,
+                    x1: ex,
+                    y1: ey,
+                    bend: side * 6.0,
+                    r0: 3.8,
+                    r1: 1.5,
+                    needle_scale: 0.76,
+                    seed: sd,
+                });
+            }
+        }
+    }
+    twigs.push(main_spine);
+
+    // Layer 1: Deep shadow under-needles
+    for seg in twigs.iter().chain(sub_twigs.iter()) {
+        populate_twig_needles(&mut albedo, &mut heights, seg, false);
+    }
+
+    // Layer 2: Woody stems + reddish-brown shoot buds
+    for seg in twigs.iter().chain(sub_twigs.iter()) {
+        paint_twig(&mut albedo, &mut heights, seg);
+    }
+
+    // Layer 3: Sunlit mature Sitka spruce needles + silvery-blue new-growth tips
+    for seg in twigs.iter().chain(sub_twigs.iter()) {
+        populate_twig_needles(&mut albedo, &mut heights, seg, true);
+    }
+
+    // 3-pass RGB edge dilation into transparent texels (fast border skip)
+    let mut tmp = albedo.clone();
+    for _ in 0..3 {
+        tmp.copy_from_slice(&albedo);
+        for y in 0..ih {
+            let y0 = (y - 1).max(0);
+            let y1 = (y + 1).min(ih - 1);
+            for x in 0..iw {
+                let idx = (y as u32 * w + x as u32) as usize;
+                if tmp[idx * 4 + 3] > 0 {
+                    continue;
+                }
+                let x0 = (x - 1).max(0);
+                let x1 = (x + 1).min(iw - 1);
+                let mut sum = [0u32; 3];
+                let mut cnt = 0u32;
+                for ny in y0..=y1 {
+                    for nx in x0..=x1 {
+                        let ni = (ny as u32 * w + nx as u32) as usize;
+                        if tmp[ni * 4 + 3] > 0 {
+                            sum[0] += tmp[ni * 4] as u32;
+                            sum[1] += tmp[ni * 4 + 1] as u32;
+                            sum[2] += tmp[ni * 4 + 2] as u32;
+                            cnt += 1;
+                        }
+                    }
+                }
+                if cnt > 0 {
+                    albedo[idx * 4] = (sum[0] / cnt) as u8;
+                    albedo[idx * 4 + 1] = (sum[1] / cnt) as u8;
+                    albedo[idx * 4 + 2] = (sum[2] / cnt) as u8;
+                    albedo[idx * 4 + 3] = 0;
+                }
+            }
+        }
+    }
+
+    let normal = height_to_normal(&heights, w, h, 4.8);
     TextureSet { width: w, height: h, albedo, normal }
 }
 
@@ -1101,10 +1580,10 @@ pub fn render_beacon_seal_rgba(conduit_id: usize, roman_idx: usize, lit: bool) -
     let roman = ["I", "II", "III", "IV"][roman_idx.min(3)];
     let col = CONDUIT_SYMBOLS[conduit_id.min(3)].2;
     let rgb = [to_u8(col[0]), to_u8(col[1]), to_u8(col[2])];
-    let text = if lit { roman } else { "?" };
+    let text = if lit { roman } else { "·" };
     let buf = make_plaque_rgba(
         text,
-        if lit { "SEAL ORDER" } else { "DORMANT" },
+        "",
         if lit { [24, 18, 12, 255] } else { [28, 22, 16, 255] },
         if lit { [rgb[0], rgb[1], rgb[2], 255] } else { [130, 102, 58, 255] },
         if lit { rgb } else { [128, 112, 88] },
@@ -1171,15 +1650,15 @@ pub fn generate_texture_set(id: TexId) -> TextureSet {
             let (w, h, albedo) = render_astrolabe_readout_rgba([6, 3, 1]);
             TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
         }
-        TexId::SignArch => plaque(1024, 320, "AETHERIUM", "THE CLOCKWORK ISLE"),
+        TexId::SignArch => plaque(1024, 320, "AETHERIUM", "YULE ON THE CLOCKWORK ISLE"),
         TexId::SignFoundry => plaque(1024, 320, "BOILER FOUNDRY", "STEAM MANIFOLD"),
         TexId::SignConservatory => plaque(1024, 320, "CONSERVATORY", "THE HARMONIC ORGAN"),
         TexId::SignObservatory => plaque(1024, 320, "OBSERVATORY", "CELESTIAL ASTROLABE"),
         TexId::SignSanctum => plaque(1024, 320, "CHRONO-VAULT", "LINKING ENGINE"),
-        TexId::SignMaster => plaque(768, 224, "MASTER IGNITION", "LOWER DRAWBRIDGE"),
-        TexId::SignVentReset => plaque(512, 192, "VENT RESET", "CLOSE ALL"),
-        TexId::SignPhono => plaque(512, 192, "PHONOGRAPH", "HEAR MOTIF"),
-        TexId::SignSoundOrgan => plaque(512, 192, "SOUND ORGAN", "TEST CHORD"),
+        TexId::SignMaster => plaque(768, 224, "NORTH BRIDGE", "IGNITION"),
+        TexId::SignVentReset => plaque(512, 192, "BLEED VALVE", "VENT"),
+        TexId::SignPhono => plaque(512, 192, "PHONOGRAPH", "CLARA — 1894"),
+        TexId::SignSoundOrgan => plaque(512, 192, "GREAT ORGAN", "RELEASE"),
         TexId::ValvePlaque0 => {
             let (w, h, albedo) = render_valve_plaque_rgba(0, [3, 2, 0]);
             TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
@@ -1219,6 +1698,8 @@ pub fn generate_texture_set(id: TexId) -> TextureSet {
         TexId::SoftPuff => make_soft_puff(),
         TexId::CliffRock => make_cliff_rock(),
         TexId::Foliage => make_foliage(),
+        TexId::PineFrond => make_pine_frond(),
+        TexId::PineBark => make_pine_bark(),
         TexId::SteamCloud => make_steam_cloud(),
         TexId::ChronometerDial => {
             let (w, h, albedo) = render_chronometer_dial_rgba(12, 0, 0, false);
