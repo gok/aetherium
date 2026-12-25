@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use winit::keyboard::KeyCode;
 
 use crate::scene::Interactable;
-use crate::world::{get_terrain_height, is_walkable, Obstacle};
+use crate::world::{get_terrain_height, is_walkable, Obstacle, WallSegment};
 
 pub struct PlayerController {
     pub pos: Vec3,
@@ -71,7 +71,7 @@ impl PlayerController {
     }
 
     /// Returns true if a footstep sound should play this tick.
-    pub fn update_movement(&mut self, dt: f32, bridge_lowered: bool, obstacles: &[Obstacle], can_control: bool) -> bool {
+    pub fn update_movement(&mut self, dt: f32, bridge_lowered: bool, obstacles: &[Obstacle], walls: &[WallSegment], can_control: bool) -> bool {
         let mut step_sound = false;
         if can_control {
             if self.keys.contains(&KeyCode::ArrowLeft) {
@@ -106,10 +106,10 @@ impl PlayerController {
                 let dx = (-sy * fwd + cy * strafe) * speed * dt;
                 let dz = (-cy * fwd - sy * strafe) * speed * dt;
 
-                if is_walkable(self.pos.x + dx, self.pos.z, bridge_lowered, obstacles) {
+                if is_walkable(self.pos.x + dx, self.pos.z, bridge_lowered, obstacles, walls) {
                     self.pos.x += dx;
                 }
-                if is_walkable(self.pos.x, self.pos.z + dz, bridge_lowered, obstacles) {
+                if is_walkable(self.pos.x, self.pos.z + dz, bridge_lowered, obstacles, walls) {
                     self.pos.z += dz;
                 }
 

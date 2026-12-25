@@ -3,10 +3,10 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use crate::renderer::{DrawCmd, FrameUniform, MeshId};
 use crate::state::{
-    GameState, InteractAction, COMPASS_LABELS, ORGAN_NOTES, VALVE_SPECS, ASTROLABE_NAMES,
+    GameState, InteractAction, COMPASS_LABELS, ORGAN_NOTES, VALVE_NAMES, ASTROLABE_NAMES,
 };
 use crate::textures::TexId;
-use crate::world::{get_terrain_height, Obstacle};
+use crate::world::{get_terrain_height, Obstacle, WallSegment};
 
 pub struct Interactable {
     pub action: InteractAction,
@@ -30,6 +30,7 @@ impl Interactable {
 
 pub struct WorldScene {
     pub obstacles: Vec<Obstacle>,
+    pub walls: Vec<WallSegment>,
     pub interactables: Vec<Interactable>,
     pub valve_rot: [f32; 4],
     pub gauge_angles: [f32; 3],
@@ -42,6 +43,7 @@ impl WorldScene {
     pub fn new() -> Self {
         let mut s = Self {
             obstacles: Vec::new(),
+            walls: Vec::new(),
             interactables: Vec::new(),
             valve_rot: [0.0; 4],
             gauge_angles: [PI * 0.75; 3],
@@ -61,12 +63,40 @@ impl WorldScene {
 
     fn build_obstacles(&mut self) {
         let mut add = |x: f32, z: f32, r: f32| self.obstacles.push(Obstacle { x, z, radius: r });
+        let mut add_wall = |ax: f32, az: f32, bx: f32, bz: f32, r: f32| {
+            self.walls.push(WallSegment { ax, az, bx, bz, radius: r });
+        };
 
-        // Pier bollards
+        // Pier bollards & brass balustrades
         for z in [23.0, 27.6, 32.2, 36.8] {
             add(-3.4, z, 0.35);
             add(3.4, z, 0.35);
         }
+        add_wall(-3.4, 23.0, -3.4, 36.8, 0.48);
+        add_wall(3.4, 23.0, 3.4, 36.8, 0.48);
+        // Welcome Arch plinths, semaphore post, and pier cargo crates/barrels
+        add(-3.3, 22.2, 0.72);
+        add(3.3, 22.2, 0.72);
+        add(2.95, 24.4, 0.55);
+        add(-2.65, 36.1, 0.65);
+        add(-2.45, 35.25, 0.52);
+        add(2.65, 35.9, 0.62);
+        add(2.68, 36.85, 0.65);
+        add(2.12, 36.55, 0.60);
+        add(-2.68, 33.4, 0.62);
+        // Central Plaza perimeter brass balustrades
+        let rail_arcs: &[&[f32]] = &[&[0.68, 0.92, 1.16], &[1.98, 2.22, 2.46]];
+        for arc in rail_arcs {
+            for w in arc.windows(2) {
+                let (a1, a2) = (w[0], w[1]);
+                add_wall(a1.cos() * 13.0, a1.sin() * 13.0, a2.cos() * 13.0, a2.sin() * 13.0, 0.48);
+            }
+        }
+        // West & East Causeway side curbs and overhead pipe arch pillars
+        add_wall(-24.15, -0.26, -10.35, -0.26, 0.50);
+        add_wall(-24.15, 6.26, -10.35, 6.26, 0.50);
+        add_wall(10.35, -0.26, 24.15, -0.26, 0.50);
+        add_wall(10.35, 6.26, 24.15, 6.26, 0.50);
         // Central spire + beacons
         add(0.0, 0.0, 3.15);
         add(-3.2, 1.5, 0.55);
@@ -114,8 +144,9 @@ impl WorldScene {
         add(34.2, 1.4, 1.2);
         add(34.2, 4.0, 1.2);
         add(34.2, 6.6, 1.2);
-        add(30.4, -0.6, 0.75);
         add(31.4, 8.6, 0.62);
+        // Relocated Antique Brass Phonograph in Central Clockwork Plaza (clear of steam grates & causeway)
+        add(5.8, -2.0, 0.75);
         // Observatory walls (SE opening kept wide!)
         for i in 0..12 {
             let a = (i as f32 / 12.0) * TAU;
@@ -125,10 +156,20 @@ impl WorldScene {
         }
         add(-22.0, -22.0, 1.5);
         add(-18.8, -18.8, 1.3);
-        // Lookout columns + spyglass
+        // Lookout columns + perimeter brass railings (segment i=2 open for SW entrance) + spyglass
         for i in 0..6 {
             let a = (i as f32 / 6.0) * TAU;
             add(20.0 + a.cos() * 5.2, -20.0 + a.sin() * 5.2, 0.55);
+            if i != 2 {
+                let a2 = ((i + 1) as f32 / 6.0) * TAU;
+                add_wall(
+                    20.0 + a.cos() * 5.2,
+                    -20.0 + a.sin() * 5.2,
+                    20.0 + a2.cos() * 5.2,
+                    -20.0 + a2.sin() * 5.2,
+                    0.48,
+                );
+            }
         }
         add(18.4, -21.2, 0.65);
         // Sanctum colonnade
@@ -153,22 +194,22 @@ impl WorldScene {
         self.interactables.clear();
         let p_y = |x: f32, z: f32| get_terrain_height(x, z, false);
 
-        // Journal Page I..IV
+        // Journal Page I..IV (clues cross-pollinated away from their machines)
         self.interactables.push(Interactable::from_center(
             InteractAction::CollectPage(0), Vec3::new(2.3, p_y(2.3, 29.0) + 1.0, 29.0),
-            Vec3::new(0.6, 0.9, 0.6), "Journal Page I — Arrival Notes", "Read & collect page",
+            Vec3::new(0.6, 0.9, 0.6), "Journal Page I — A Letter to the Latecomer", "Read & collect page",
         ));
         self.interactables.push(Interactable::from_center(
-            InteractAction::CollectPage(1), Vec3::new(-28.4, p_y(-28.4, -1.2) + 1.0, -1.2),
-            Vec3::new(0.6, 0.9, 0.6), "Journal Page II — Six-Bar Equilibrium", "Read & collect page",
+            InteractAction::CollectPage(1), Vec3::new(28.4, p_y(28.4, 8.9) + 1.0, 8.9),
+            Vec3::new(0.6, 0.9, 0.6), "Journal Page II — The Forge's Quiet Covenant", "Read & collect page",
         ));
         self.interactables.push(Interactable::from_center(
-            InteractAction::CollectPage(2), Vec3::new(28.4, p_y(28.4, 8.9) + 1.0, 8.9),
-            Vec3::new(0.6, 0.9, 0.6), "Journal Page III — The Aetherial Chord", "Read & collect page",
+            InteractAction::CollectPage(2), Vec3::new(-28.4, p_y(-28.4, -1.2) + 1.0, -1.2),
+            Vec3::new(0.6, 0.9, 0.6), "Journal Page III — Clara's Hymn Beneath the Glass", "Read & collect page",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::CollectPage(3), Vec3::new(21.8, p_y(21.8, -20.8) + 1.0, -20.8),
-            Vec3::new(0.6, 0.9, 0.6), "Journal Page IV — Conjunction", "Read & collect page",
+            Vec3::new(0.6, 0.9, 0.6), "Journal Page IV — Vance's Last Vigil", "Read & collect page",
         ));
 
         // Foundry 4 valves + reset lever
@@ -176,7 +217,7 @@ impl WorldScene {
             let vz = 4.0 + (i as f32 - 1.5) * 2.05;
             self.interactables.push(Interactable::from_center(
                 InteractAction::ToggleValve(i), Vec3::new(-30.7, 5.53, vz),
-                Vec3::new(0.6, 0.78, 0.75), VALVE_SPECS[i].0, VALVE_SPECS[i].3,
+                Vec3::new(0.6, 0.78, 0.75), VALVE_NAMES[i].0, "Toggle steam valve",
             ));
         }
         self.interactables.push(Interactable::from_center(
@@ -184,7 +225,7 @@ impl WorldScene {
             Vec3::new(0.65, 1.0, 0.65), "Steam Vent Reset Lever", "Close all four valves",
         ));
 
-        // Conservatory 4 pipes + phonograph + lever
+        // Conservatory 4 pipes + lever
         for i in 0..4 {
             let pz = 4.0 + (i as f32 - 1.5) * 1.95;
             self.interactables.push(Interactable::from_center(
@@ -192,9 +233,10 @@ impl WorldScene {
                 Vec3::new(0.75, 1.1, 0.8), format!("Organ Pipe {}", ["I", "II", "III", "IV"][i]), "Cycle note",
             ));
         }
+        // Relocated Antique Brass Phonograph in Central Clockwork Plaza
         self.interactables.push(Interactable::from_center(
-            InteractAction::PlayPhonograph, Vec3::new(30.4, 5.25, -0.6),
-            Vec3::new(0.8, 1.2, 0.8), "Antique Brass Phonograph", "Play Aetherial Motif clue",
+            InteractAction::PlayPhonograph, Vec3::new(5.8, 5.25, -2.0),
+            Vec3::new(0.85, 1.2, 0.85), "Antique Brass Phonograph", "Wind wax cylinder to hear Clara's cadence",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::TestOrganChord, Vec3::new(31.4, 5.25, 8.6),
@@ -242,8 +284,9 @@ impl WorldScene {
             match item.action {
                 InteractAction::ToggleValve(i) => {
                     let open = state.foundry_valves[i];
-                    item.label = format!("{} ({})", VALVE_SPECS[i].0, if open { "OPEN" } else { "CLOSED" });
-                    item.hint = format!("{} - Press to {}", VALVE_SPECS[i].3, if open { "close" } else { "open" });
+                    let tally = GameState::valve_tally_str(state.foundry_valve_deltas[i]);
+                    item.label = format!("{} ({})", VALVE_NAMES[i].0, if open { "OPEN" } else { "CLOSED" });
+                    item.hint = format!("{} - Press to {}", tally, if open { "close" } else { "open" });
                 }
                 InteractAction::CycleOrganPipe(i) => {
                     let note = ORGAN_NOTES[state.organ_stops[i]].0;
@@ -1312,11 +1355,11 @@ impl WorldScene {
             draws.push(DrawCmd::opaque(MeshId::SeaStack, TexId::CliffRock, trr(rx, ht * 0.36 - 3.5, rz, Quat::from_rotation_y(ry), rad, ht, rad * 0.88)).uv_scale(0.12).pbr(0.0, 0.94).triplanar());
         }
 
-        // Journal Lecterns
+        // Journal Lecterns (Page II in Conservatory, Page III in Foundry)
         let lecterns = [
             (0usize, 2.3, 29.0, -0.35),
-            (1, -28.4, -1.2, 1.05),
-            (2, 28.4, 8.9, -2.2),
+            (1, 28.4, 8.9, -2.2),
+            (2, -28.4, -1.2, 1.05),
             (3, 21.8, -20.8, -0.6),
         ];
         for (pid, lx, lz, ry) in lecterns {
@@ -1551,10 +1594,13 @@ impl WorldScene {
             draws.push(DrawCmd::opaque(MeshId::Plane, p_texs[i], trr(c_orig.x + 1.14, c_orig.y + 1.0, pz, Quat::from_rotation_y(-FRAC_PI_2), 1.15, 0.58, 1.0)).unlit());
             draws.push(hl(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(c_orig.x + 1.05, c_orig.y + 1.75, pz, 0.4, 0.4, 0.4)).pbr(0.84, 0.24), act));
         }
-        // Phonograph & Sound Organ lever
-        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, tr(c_orig.x - 1.6, c_orig.y + 0.58, c_orig.z - 4.6, 1.1, 1.15, 1.1)));
-        draws.push(hl(DrawCmd::opaque(MeshId::Cone, TexId::Brass, trr(c_orig.x - 1.8, c_orig.y + 1.85, c_orig.z - 4.6, Quat::from_rotation_z(2.45), 1.25, 1.25, 1.25)).pbr(0.86, 0.22), InteractAction::PlayPhonograph));
-        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignPhono, trr(c_orig.x - 2.22, c_orig.y + 0.72, c_orig.z - 4.6, Quat::from_rotation_y(-FRAC_PI_2), 1.18, 0.44, 1.0)).unlit());
+        // Relocated Antique Brass Phonograph in Central Clockwork Plaza (facing plaza center)
+        let phono_m = Mat4::from_rotation_translation(Quat::from_rotation_y(-0.85), Vec3::new(5.8, 4.05, -2.0));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, phono_m * tr(0.0, 0.58, 0.0, 1.1, 1.15, 1.1)));
+        draws.push(hl(DrawCmd::opaque(MeshId::Cone, TexId::Brass, phono_m * trr(-0.2, 1.85, 0.0, Quat::from_rotation_z(2.45), 1.25, 1.25, 1.25)).pbr(0.86, 0.22), InteractAction::PlayPhonograph));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignPhono, phono_m * trr(-0.62, 0.72, 0.0, Quat::from_rotation_y(-FRAC_PI_2), 1.18, 0.44, 1.0)).unlit());
+
+        // Sound Organ lever
         draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(c_orig.x - 0.6, c_orig.y + 0.55, c_orig.z + 4.6, 0.78, 1.1, 0.78)));
         draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(c_orig.x - 0.6, c_orig.y + 1.45, c_orig.z + 4.6, Quat::from_rotation_z(0.35), 0.12, 1.1, 0.12)));
         draws.push(hl(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(c_orig.x - 0.8, c_orig.y + 1.9, c_orig.z + 4.6, 0.32, 0.32, 0.32)).color(0.23, 0.88, 0.64, 1.0).emissive(0.1, 0.65, 0.45, 0.7), InteractAction::TestOrganChord));

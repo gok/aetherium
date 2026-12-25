@@ -24,9 +24,12 @@ use renderer::Renderer;
 use scene::WorldScene;
 use state::{
     ActiveModal, GameState, InteractAction, JournalTab, PendingMelody, COMPASS_LABELS,
-    ORGAN_NOTES, ORGAN_TARGET,
+    ORGAN_NOTES,
 };
-use textures::{render_astrolabe_readout_rgba, render_gauge_rgba, render_pipe_plaque_rgba, TexId};
+use textures::{
+    render_astrolabe_readout_rgba, render_gauge_rgba, render_pipe_plaque_rgba,
+    render_valve_plaque_rgba, TexId,
+};
 
 pub struct GpuContext {
     window: Arc<Window>,
@@ -167,33 +170,130 @@ pub struct App {
     audio: AudioEngine,
     last_frame: Instant,
     init_started: bool,
-    mouse_lock_grace: f32,
+    prev_modal_open: bool,
+    return_to_mouse_look: bool,
+    ignore_motion_timer: f32,
+    suppress_click_interact_timer: f32,
+    suppress_next_egui_release: bool,
 }
 
-fn apply_mouse_look(window: &Window, player: &mut PlayerController, grace: &mut f32, locked: bool) {
-    if locked {
-        let grabbed = window
-            .set_cursor_grab(CursorGrabMode::Locked)
-            .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
-            .is_ok();
-        if grabbed {
-            window.set_cursor_visible(false);
-            player.mouse_locked = true;
+#[cfg(target_arch = "wasm32")]
+fn is_wasm_pointer_locked() -> bool {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.pointer_lock_element())
+        .is_some()
+}
+
+fn apply_mouse_look(
+    window: &Window,
+    player: &mut PlayerController,
+    ignore_motion_timer: &mut f32,
+    locked: bool,
+) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let sz = window.inner_size();
+        let center = winit::dpi::PhysicalPosition::new(sz.width as f64 * 0.5, sz.height as f64 * 0.5);
+        if locked {
+            let _ = window.set_cursor_position(center);
+            let grabbed = window
+                .set_cursor_grab(CursorGrabMode::Locked)
+                .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
+                .is_ok();
+            if grabbed {
+                window.set_cursor_visible(false);
+                if !player.mouse_locked {
+                    *ignore_motion_timer = 0.06;
+                }
+                player.mouse_locked = true;
+                player.dragging = false;
+                player.last_mouse = None;
+            } else {
+                player.mouse_locked = false;
+            }
+        } else {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            let _ = window.set_cursor_position(center);
+            let sf = window.scale_factor() as f32;
+            player.mouse_pos = (
+                center.x as f32 / sf.max(0.1),
+                center.y as f32 / sf.max(0.1),
+            );
+            window.set_cursor_visible(true);
+            player.mouse_locked = false;
             player.dragging = false;
             player.last_mouse = None;
-            *grace = 0.35;
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = ignore_motion_timer;
+        if locked {
+            let _ = window.set_cursor_grab(CursorGrabMode::Locked);
+            if is_wasm_pointer_locked() {
+                player.mouse_locked = true;
+                player.dragging = false;
+                player.last_mouse = None;
+            } else {
+                player.mouse_locked = false;
+            }
+        } else {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                if doc.pointer_lock_element().is_some() {
+                    doc.exit_pointer_lock();
+                }
+            }
+            window.set_cursor_visible(true);
+            player.mouse_locked = false;
+            player.dragging = false;
+            player.last_mouse = None;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_modal_transition_inner(
+    window: Option<&Window>,
+    state: &GameState,
+    player: &mut PlayerController,
+    prev_modal_open: &mut bool,
+    return_to_mouse_look: &mut bool,
+    ignore_motion_timer: &mut f32,
+    suppress_click_interact_timer: &mut f32,
+    closed_by_click: bool,
+) {
+    let modal_open = !matches!(state.modal, ActiveModal::None);
+    if !*prev_modal_open && modal_open {
+        *prev_modal_open = true;
+        *return_to_mouse_look = player.mouse_locked;
+        player.keys.clear();
+        if let Some(w) = window {
+            apply_mouse_look(w, player, ignore_motion_timer, false);
         } else {
             player.mouse_locked = false;
-            *grace = 0.0;
+            player.dragging = false;
+            player.last_mouse = None;
         }
-    } else {
-        let _ = window.set_cursor_grab(CursorGrabMode::None);
-        window.set_cursor_visible(true);
-        player.mouse_locked = false;
-        player.dragging = false;
-        player.last_mouse = None;
-        *grace = 0.0;
+    } else if *prev_modal_open && !modal_open {
+        *prev_modal_open = false;
+        *suppress_click_interact_timer = 0.35;
+        let should_relock = *return_to_mouse_look;
+        *return_to_mouse_look = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let relock = should_relock && state.started;
+        #[cfg(target_arch = "wasm32")]
+        let relock = should_relock && state.started && closed_by_click;
+        if relock {
+            if let Some(w) = window {
+                apply_mouse_look(w, player, ignore_motion_timer, true);
+            }
+        }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = closed_by_click;
 }
 
 impl App {
@@ -211,19 +311,63 @@ impl App {
             audio: AudioEngine::new(),
             last_frame: Instant::now(),
             init_started: false,
-            mouse_lock_grace: 0.0,
+            prev_modal_open: false,
+            return_to_mouse_look: false,
+            ignore_motion_timer: 0.0,
+            suppress_click_interact_timer: 0.0,
+            suppress_next_egui_release: false,
         }
     }
 
     fn set_mouse_look(&mut self, locked: bool) {
         if let Some(gpu) = &self.gpu {
-            apply_mouse_look(&gpu.window, &mut self.player, &mut self.mouse_lock_grace, locked);
+            apply_mouse_look(
+                &gpu.window,
+                &mut self.player,
+                &mut self.ignore_motion_timer,
+                locked,
+            );
         } else if !locked {
             self.player.mouse_locked = false;
             self.player.dragging = false;
             self.player.last_mouse = None;
-            self.mouse_lock_grace = 0.0;
         }
+    }
+
+    fn sync_wasm_pointer_lock(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let locked = is_wasm_pointer_locked();
+            if locked && !(self.state.started && matches!(self.state.modal, ActiveModal::None)) {
+                self.set_mouse_look(false);
+                return;
+            }
+            if locked && !self.player.mouse_locked {
+                self.player.mouse_locked = true;
+                self.player.dragging = false;
+                self.player.last_mouse = None;
+                self.ignore_motion_timer = 0.06;
+                self.suppress_click_interact_timer = 0.25;
+            } else if !locked && self.player.mouse_locked {
+                self.player.mouse_locked = false;
+                self.player.dragging = false;
+                self.player.last_mouse = None;
+            }
+        }
+    }
+
+    fn sync_modal_transition(&mut self, closed_by_click: bool) {
+        let win = self.gpu.as_ref().map(|g| &*g.window);
+        sync_modal_transition_inner(
+            win,
+            &self.state,
+            &mut self.player,
+            &mut self.prev_modal_open,
+            &mut self.return_to_mouse_look,
+            &mut self.ignore_motion_timer,
+            &mut self.suppress_click_interact_timer,
+            closed_by_click,
+        );
     }
 
     fn handle_action(&mut self, action: InteractAction) {
@@ -249,12 +393,24 @@ impl App {
                 if self.state.is_foundry_equilibrium() && !self.state.foundry_solved {
                     self.state.foundry_solved = true;
                     self.audio.play_surge();
-                    self.state.show_toast("A warm breath shudders through the copper veins — the Amber Steam Conduit awakens in six-bar harmony.", 5.6);
+                    self.state.show_toast(
+                        format!(
+                            "A warm breath shudders through the copper veins — the Amber Steam Conduit awakens in {}-bar harmony.",
+                            self.state.foundry_target
+                        ),
+                        5.6,
+                    );
                     self.check_all_conduits();
                 } else if !self.state.foundry_solved {
                     let p = self.state.foundry_pressures();
                     if p[0] > 7 || p[1] > 7 || p[2] > 7 {
-                        self.state.show_toast(format!("The chambers shriek under excess steam (A:{}, B:{}, G:{}) — seek six-bar harmony.", p[0], p[1], p[2]), 3.8);
+                        self.state.show_toast(
+                            format!(
+                                "The chambers shriek under excess steam (A:{}, B:{}, G:{}) — seek Vance's Forge Covenant across the isle.",
+                                p[0], p[1], p[2]
+                            ),
+                            4.2,
+                        );
                     }
                 }
             }
@@ -276,11 +432,11 @@ impl App {
                     timer: 0.0,
                     next_step: 0,
                     is_target_clue: true,
-                    notes: ORGAN_TARGET,
+                    notes: self.state.organ_target,
                     step_interval: 0.62,
                     test_on_finish: false,
                 });
-                self.state.melody_strip = Some((3.2, -1));
+                self.state.melody_strip = Some((3.4, -1));
             }
             InteractAction::TestOrganChord => {
                 self.audio.play_lever();
@@ -343,6 +499,7 @@ impl App {
             }
         }
         self.scene.update_labels(&self.state);
+        self.sync_modal_transition(false);
     }
 
     fn check_all_conduits(&mut self) {
@@ -366,6 +523,7 @@ impl App {
             if self.state.awakened_timer > 2.4 {
                 self.state.victory_shown = true;
                 self.state.modal = ActiveModal::Victory;
+                self.sync_modal_transition(false);
             }
         }
         if let Some((_, rem)) = &mut self.state.toast {
@@ -413,28 +571,28 @@ impl App {
                 }
             } else {
                 let played = self.state.organ_stops.map(|i| ORGAN_NOTES[i].0).join(" - ");
-                self.state.show_toast(format!("The pipes answer [{}] — listen again to the Brass Phonograph or Vance's third leaf.", played), 4.8);
+                self.state.show_toast(
+                    format!(
+                        "The pipes answer [{}] — listen to the Brass Phonograph in Central Plaza or Vance's third leaf in the Foundry.",
+                        played
+                    ),
+                    4.8,
+                );
             }
         }
 
-        let can_control = self.state.started && matches!(self.state.modal, ActiveModal::None);
-        if self.mouse_lock_grace > 0.0 {
-            self.mouse_lock_grace = (self.mouse_lock_grace - dt).max(0.0);
+        if self.ignore_motion_timer > 0.0 {
+            self.ignore_motion_timer = (self.ignore_motion_timer - dt).max(0.0);
         }
+        if self.suppress_click_interact_timer > 0.0 {
+            self.suppress_click_interact_timer = (self.suppress_click_interact_timer - dt).max(0.0);
+        }
+        self.sync_wasm_pointer_lock();
+        let can_control = self.state.started && matches!(self.state.modal, ActiveModal::None);
         if self.player.mouse_locked && !can_control {
             self.set_mouse_look(false);
         }
-        #[cfg(target_arch = "wasm32")]
-        if self.player.mouse_locked && self.mouse_lock_grace <= 0.0 {
-            let still_locked = web_sys::window()
-                .and_then(|w| w.document())
-                .and_then(|d| d.pointer_lock_element())
-                .is_some();
-            if !still_locked {
-                self.set_mouse_look(false);
-            }
-        }
-        if self.player.update_movement(dt, self.state.bridge_lowered, &self.scene.obstacles, can_control) {
+        if self.player.update_movement(dt, self.state.bridge_lowered, &self.scene.obstacles, &self.scene.walls, can_control) {
             self.audio.play_footstep();
         }
         self.scene.step_animations(dt, &mut self.state);
@@ -498,8 +656,21 @@ impl App {
                 (TexId::GaugeBeta, "BETA", p[1]),
                 (TexId::GaugeGamma, "GAMMA", p[2]),
             ] {
-                let (w, h, rgba) = render_gauge_rgba(lbl, val, 6, solved);
+                let (w, h, rgba) = render_gauge_rgba(lbl, val, self.state.foundry_target, solved);
                 gpu.renderer.update_texture(tex, w, h, &rgba);
+            }
+        }
+        if self.state.dirty_valves {
+            self.state.dirty_valves = false;
+            let v_texs = [
+                TexId::ValvePlaque0,
+                TexId::ValvePlaque1,
+                TexId::ValvePlaque2,
+                TexId::ValvePlaque3,
+            ];
+            for i in 0..4 {
+                let (w, h, rgba) = render_valve_plaque_rgba(i, self.state.foundry_valve_deltas[i]);
+                gpu.renderer.update_texture(v_texs[i], w, h, &rgba);
             }
         }
         for i in 0..4 {
@@ -526,26 +697,50 @@ impl App {
         let full_output = gpu.egui_ctx.run(raw_input, |ctx| {
             ui_actions = ui::draw_ui(ctx, &mut self.state, self.player.pos, self.player.yaw, hovered_ref, self.player.mouse_locked);
         });
-        gpu.egui_state.handle_platform_output(&gpu.window, full_output.platform_output);
+        let mut platform_output = full_output.platform_output;
+        if self.player.mouse_locked {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                platform_output.cursor_icon = egui::CursorIcon::None;
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                platform_output.cursor_icon = egui::CursorIcon::Default;
+            }
+        }
+        gpu.egui_state.handle_platform_output(&gpu.window, platform_output);
 
         // Handle UI actions
-        if ui_actions.start_clicked {
+        let modal_closed_by_click = ui_actions.modal_closed_by_click;
+        let start_clicked = ui_actions.start_clicked;
+        let restart_clicked = ui_actions.restart_clicked;
+        if start_clicked {
             self.audio.unlock();
             self.state.started = true;
             self.state.elapsed_sec = 0.0;
             self.state.show_toast("Dusk lingers over the Arrival Pier. Read Aldous Vance's weathered leaf on the lectern ahead.", 5.6);
-            apply_mouse_look(&gpu.window, &mut self.player, &mut self.mouse_lock_grace, true);
+            apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
         }
-        if ui_actions.restart_clicked {
+        if restart_clicked {
             self.state.reset();
             self.player.reset();
             self.scene.update_labels(&self.state);
-            apply_mouse_look(&gpu.window, &mut self.player, &mut self.mouse_lock_grace, true);
+            apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
         }
         if ui_actions.toggle_mute {
             self.state.muted = !self.state.muted;
             self.audio.muted = self.state.muted;
         }
+        sync_modal_transition_inner(
+            Some(&gpu.window),
+            &self.state,
+            &mut self.player,
+            &mut self.prev_modal_open,
+            &mut self.return_to_mouse_look,
+            &mut self.ignore_motion_timer,
+            &mut self.suppress_click_interact_timer,
+            modal_closed_by_click,
+        );
 
         let tris = gpu.egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
         let screen_desc = egui_wgpu::ScreenDescriptor {
@@ -720,7 +915,12 @@ impl ApplicationHandler<AppEvent> for App {
 
     fn device_event(&mut self, _event_loop: &ActiveEventLoop, _device_id: DeviceId, event: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            if self.player.mouse_locked && self.state.started && matches!(self.state.modal, ActiveModal::None) {
+            self.sync_wasm_pointer_lock();
+            if self.player.mouse_locked
+                && self.ignore_motion_timer <= 0.0
+                && self.state.started
+                && matches!(self.state.modal, ActiveModal::None)
+            {
                 if dx.abs() < 400.0 && dy.abs() < 400.0 {
                     const SENS: f32 = 0.0024;
                     self.player.yaw -= (dx as f32) * SENS;
@@ -731,8 +931,22 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        let skip_egui = self.player.mouse_locked
-            && matches!(event, WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. });
+        self.sync_wasm_pointer_lock();
+        let is_suppressed_release = self.suppress_next_egui_release
+            && matches!(
+                event,
+                WindowEvent::MouseInput {
+                    state: ElementState::Released,
+                    button: MouseButton::Left,
+                    ..
+                }
+            );
+        if is_suppressed_release {
+            self.suppress_next_egui_release = false;
+        }
+        let skip_egui = is_suppressed_release
+            || (self.player.mouse_locked
+                && matches!(event, WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. }));
         let egui_consumed = if skip_egui {
             false
         } else if let Some(gpu) = &mut self.gpu {
@@ -770,27 +984,30 @@ impl ApplicationHandler<AppEvent> for App {
                                         self.handle_action(act);
                                     }
                                 }
-                                KeyCode::KeyJ => {
+                                KeyCode::KeyJ if !ke.repeat => {
                                     self.state.modal = if matches!(self.state.modal, ActiveModal::Journal { .. }) {
                                         ActiveModal::None
                                     } else {
                                         ActiveModal::Journal { tab: JournalTab::Map }
                                     };
+                                    self.sync_modal_transition(false);
                                 }
-                                KeyCode::KeyH => {
+                                KeyCode::KeyH if !ke.repeat => {
                                     self.state.modal = if matches!(self.state.modal, ActiveModal::Help) {
                                         ActiveModal::None
                                     } else {
                                         ActiveModal::Help
                                     };
+                                    self.sync_modal_transition(false);
                                 }
-                                KeyCode::KeyM => {
+                                KeyCode::KeyM if !ke.repeat => {
                                     self.state.muted = !self.state.muted;
                                     self.audio.muted = self.state.muted;
                                 }
-                                KeyCode::Escape => {
+                                KeyCode::Escape if !ke.repeat => {
                                     if !matches!(self.state.modal, ActiveModal::None) {
                                         self.state.modal = ActiveModal::None;
+                                        self.sync_modal_transition(false);
                                     } else if self.player.mouse_locked {
                                         self.set_mouse_look(false);
                                     }
@@ -828,12 +1045,19 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             WindowEvent::MouseInput { state: btn_state, button: MouseButton::Left, .. } => {
+                if is_suppressed_release {
+                    return;
+                }
                 if self.player.mouse_locked {
                     if btn_state == ElementState::Pressed {
                         self.audio.unlock();
                         if let Some(idx) = self.player.hovered_idx {
                             let act = self.scene.interactables[idx].action;
+                            let was_open = !matches!(self.state.modal, ActiveModal::None);
                             self.handle_action(act);
+                            if !was_open && !matches!(self.state.modal, ActiveModal::None) {
+                                self.suppress_next_egui_release = true;
+                            }
                         }
                     }
                     return;
@@ -848,14 +1072,14 @@ impl ApplicationHandler<AppEvent> for App {
                     self.audio.unlock();
                     self.set_mouse_look(true);
                     if !self.player.mouse_locked {
-                        // Fallback to click-drag look when pointer lock is unavailable
+                        // Fallback to click-drag look when pointer lock is unavailable or pending async approval
                         self.player.dragging = true;
                         self.player.drag_moved = false;
                         self.player.last_mouse = Some(self.player.mouse_pos);
                     }
                 } else if self.player.dragging {
                     self.player.dragging = false;
-                    if !self.player.drag_moved {
+                    if !self.player.drag_moved && self.suppress_click_interact_timer <= 0.0 {
                         if let Some(idx) = self.player.hovered_idx {
                             let act = self.scene.interactables[idx].action;
                             self.handle_action(act);

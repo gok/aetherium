@@ -1,7 +1,7 @@
 use egui::{Align2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Stroke, Vec2};
 
 use crate::scene::Interactable;
-use crate::state::{ActiveModal, GameState, JournalTab, JOURNAL_PAGES};
+use crate::state::{ActiveModal, GameState, JournalTab, COMPASS_POETIC, JOURNAL_PAGES};
 use crate::world::get_region_name;
 
 const BRASS_LIGHT: Color32 = Color32::from_rgb(240, 207, 133);
@@ -18,6 +18,7 @@ pub struct UiActions {
     pub start_clicked: bool,
     pub restart_clicked: bool,
     pub toggle_mute: bool,
+    pub modal_closed_by_click: bool,
 }
 
 fn gpu_label(state: &GameState) -> String {
@@ -77,11 +78,20 @@ pub fn draw_ui(
 
     draw_hud(ctx, state, player_pos, hovered, mouse_locked, &mut actions);
 
+    if !matches!(state.modal, ActiveModal::None) {
+        let dim = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, "modal_backdrop".into()));
+        dim.rect_filled(
+            ctx.screen_rect(),
+            0.0,
+            Color32::from_rgba_unmultiplied(10, 6, 4, 128),
+        );
+    }
+
     match state.modal {
         ActiveModal::None => {}
-        ActiveModal::Journal { tab } => draw_journal_modal(ctx, state, tab, player_pos, player_yaw),
-        ActiveModal::Spyglass => draw_spyglass_modal(ctx, state),
-        ActiveModal::Help => draw_help_modal(ctx, state),
+        ActiveModal::Journal { tab } => draw_journal_modal(ctx, state, tab, player_pos, player_yaw, &mut actions),
+        ActiveModal::Spyglass => draw_spyglass_modal(ctx, state, &mut actions),
+        ActiveModal::Help => draw_help_modal(ctx, state, &mut actions),
         ActiveModal::Victory => draw_victory_modal(ctx, state, &mut actions),
     }
 
@@ -171,18 +181,20 @@ fn draw_hud(
                 let pages = state.pages_found_count();
                 let jlabel = if pages > 0 { format!("Journal [J] ({pages}/4)") } else { "Journal [J]".to_string() };
                 if hud_button(ui, &jlabel) {
-                    state.modal = if matches!(state.modal, ActiveModal::Journal { .. }) {
-                        ActiveModal::None
+                    if matches!(state.modal, ActiveModal::Journal { .. }) {
+                        state.modal = ActiveModal::None;
+                        actions.modal_closed_by_click = true;
                     } else {
-                        ActiveModal::Journal { tab: JournalTab::Map }
-                    };
+                        state.modal = ActiveModal::Journal { tab: JournalTab::Map };
+                    }
                 }
                 if hud_button(ui, "Help [H]") {
-                    state.modal = if matches!(state.modal, ActiveModal::Help) {
-                        ActiveModal::None
+                    if matches!(state.modal, ActiveModal::Help) {
+                        state.modal = ActiveModal::None;
+                        actions.modal_closed_by_click = true;
                     } else {
-                        ActiveModal::Help
-                    };
+                        state.modal = ActiveModal::Help;
+                    }
                 }
                 let mlabel = if state.muted { "Muted [M]" } else { "Audio [M]" };
                 if hud_button(ui, mlabel) {
@@ -191,11 +203,17 @@ fn draw_hud(
             });
         });
 
-    // Center brass reticle
+    // Center brass reticle & unlocked-cursor cue
     if matches!(state.modal, ActiveModal::None) {
         let center = ctx.screen_rect().center();
         let active = hovered.is_some();
-        let col = if active { Color32::from_rgb(255, 224, 128) } else { Color32::from_rgba_unmultiplied(240, 207, 133, 185) };
+        let col = if active {
+            Color32::from_rgb(255, 224, 128)
+        } else if mouse_locked {
+            Color32::from_rgba_unmultiplied(240, 207, 133, 185)
+        } else {
+            Color32::from_rgba_unmultiplied(240, 207, 133, 90)
+        };
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, "reticle".into()));
         let r = if active { 11.0 } else { 9.0 };
         painter.circle_stroke(center, r, Stroke::new(1.4_f32, col));
@@ -204,6 +222,25 @@ fn draw_hud(
         painter.line_segment([center + Vec2::new(r - 3.0, 0.0), center + Vec2::new(r + 5.0, 0.0)], Stroke::new(1.3_f32, col));
         painter.line_segment([center + Vec2::new(0.0, -r - 5.0), center + Vec2::new(0.0, -r + 3.0)], Stroke::new(1.3_f32, col));
         painter.line_segment([center + Vec2::new(0.0, r - 3.0), center + Vec2::new(0.0, r + 5.0)], Stroke::new(1.3_f32, col));
+
+        if !mouse_locked && state.melody_strip.is_none() {
+            egui::Area::new("cursor_free_pill".into())
+                .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 18.0))
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(Color32::from_rgba_premultiplied(24, 15, 9, 212))
+                        .stroke(Stroke::new(1.2_f32, BRASS_MID))
+                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(Margin::symmetric(14, 5))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("Cursor Free — Click Scene to Resume Mouse Look")
+                                    .size(12.0)
+                                    .color(BRASS_LIGHT),
+                            );
+                        });
+                });
+        }
 
         if let Some(h) = hovered {
             egui::Area::new("hover_tip".into())
@@ -224,7 +261,7 @@ fn draw_hud(
         }
     }
 
-    // Melody Motif strip (phonograph clue)
+    // Phonograph visual wax-cylinder contour strip (no raw note-name spoilers!)
     if let Some((_, active_idx)) = state.melody_strip {
         egui::Area::new("melody_strip".into())
             .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 72.0))
@@ -237,16 +274,32 @@ fn draw_hud(
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("CLARA'S CADENCE:").color(BRASS_LIGHT).size(12.0));
-                            for (idx, n) in ["C3", "G3", "E3", "C4"].iter().enumerate() {
+                            let bar_heights = [10.0_f32, 15.0, 20.0, 26.0, 33.0];
+                            for (idx, numeral) in ["I", "II", "III", "IV"].iter().enumerate() {
                                 let lit = active_idx == idx as i32;
-                                Frame::new()
-                                    .fill(if lit { EMERALD } else { Color32::from_rgb(16, 10, 6) })
-                                    .stroke(Stroke::new(1.0_f32, if lit { Color32::WHITE } else { BRASS_MID }))
-                                    .corner_radius(CornerRadius::same(10))
-                                    .inner_margin(Margin::symmetric(9, 3))
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new(*n).strong().size(12.0).color(if lit { INK } else { PARCHMENT }));
-                                    });
+                                let bh = bar_heights[state.organ_target[idx].min(4)];
+                                ui.vertical(|ui| {
+                                    ui.set_width(24.0);
+                                    let (slot, _) = ui.allocate_exact_size(Vec2::new(22.0, 35.0), egui::Sense::hover());
+                                    let bar = Rect::from_min_max(
+                                        Pos2::new(slot.center().x - 6.0, slot.bottom() - bh),
+                                        Pos2::new(slot.center().x + 6.0, slot.bottom()),
+                                    );
+                                    ui.painter().rect_filled(
+                                        bar,
+                                        CornerRadius::same(3),
+                                        if lit { EMERALD } else { BRASS_MID },
+                                    );
+                                    if lit {
+                                        ui.painter().rect_stroke(
+                                            bar,
+                                            CornerRadius::same(3),
+                                            Stroke::new(1.2_f32, Color32::WHITE),
+                                            egui::StrokeKind::Outside,
+                                        );
+                                    }
+                                    ui.label(RichText::new(*numeral).strong().size(10.0).color(if lit { EMERALD } else { PARCHMENT }));
+                                });
                             }
                         });
                     });
@@ -326,6 +379,7 @@ fn draw_journal_modal(
     tab: JournalTab,
     player_pos: glam::Vec3,
     player_yaw: f32,
+    actions: &mut UiActions,
 ) {
     egui::Window::new("Artificer's Field Journal")
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -350,6 +404,7 @@ fn draw_journal_modal(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Close [Esc]").clicked() {
                         state.modal = ActiveModal::None;
+                        actions.modal_closed_by_click = true;
                     }
                 });
             });
@@ -373,6 +428,8 @@ fn draw_journal_modal(
                             ui.label(format!("Conduits Restored: {} / 3", state.conduits_lit_count()));
                             ui.label(format!("Drawbridge: {}", if state.bridge_lowered { "Lowered & Passable" } else { "Raised" }));
                             ui.label(format!("Journal Pages: {} / 4", state.pages_found_count()));
+                            ui.add_space(10.0);
+                            ui.label(RichText::new(format!("Almanac Seed: #{}", state.seed_code())).size(12.0).color(BRASS_MID));
                         });
                     });
                 }
@@ -396,8 +453,8 @@ fn draw_journal_modal(
                                     ui.label(RichText::new(format!("Page {}: {}", page.numeral, page.title)).size(22.0).color(INK).strong());
                                     ui.label(RichText::new(page.location).italics().size(13.0).color(Color32::from_rgb(104, 74, 40)));
                                     ui.add_space(14.0);
-                                    for p in page.prose {
-                                        ui.label(RichText::new(*p).size(14.5).color(INK));
+                                    for p in state.journal_page_prose(i) {
+                                        ui.label(RichText::new(p).size(14.5).color(INK));
                                         ui.add_space(10.0);
                                     }
                                 });
@@ -473,7 +530,7 @@ fn draw_island_map_painter(
     painter.text(nc + Vec2::new(0.0, 8.0), Align2::CENTER_CENTER, "N", egui::FontId::proportional(11.0), BRASS_LIGHT);
 }
 
-fn draw_spyglass_modal(ctx: &egui::Context, state: &mut GameState) {
+fn draw_spyglass_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut UiActions) {
     egui::Window::new("Brass Celestial Spyglass")
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .collapsible(false)
@@ -514,18 +571,18 @@ fn draw_spyglass_modal(ctx: &egui::Context, state: &mut GameState) {
                 painter.circle_stroke(c, 78.0, Stroke::new(1.1_f32, ring_col));
                 painter.circle_stroke(c, 46.0, Stroke::new(1.1_f32, ring_col));
 
-                // Plot the three wandering bodies at their true Conjunction bearings
+                // Plot the three wandering bodies dynamically at this run's Conjunction bearings
                 let draw_orb = |pos: Pos2, col: Color32| {
                     painter.circle_filled(pos, 14.0, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 65));
                     painter.circle_filled(pos, 8.0, col);
                     painter.circle_filled(pos + Vec2::new(-2.0, -2.0), 2.8, Color32::from_rgba_unmultiplied(255, 252, 244, 220));
                 };
-                // Outer Ruby Sun — East (+X, 3 o'clock)
-                draw_orb(c + Vec2::new(112.0, 0.0), Color32::from_rgb(255, 112, 92));
-                // Middle Sapphire Moon — North (-Y, 12 o'clock)
-                draw_orb(c + Vec2::new(0.0, -78.0), SAPPHIRE);
-                // Inner Emerald Aether — South-West (7:30)
-                draw_orb(c + Vec2::new(-46.0 * 0.7071, 46.0 * 0.7071), EMERALD);
+                let ring_radii = [112.0_f32, 78.0, 46.0];
+                let ring_cols = [Color32::from_rgb(255, 112, 92), SAPPHIRE, EMERALD];
+                for i in 0..3 {
+                    let ang = (state.astrolabe_targets[i] as f32) * std::f32::consts::FRAC_PI_4;
+                    draw_orb(c + Vec2::new(ang.sin() * ring_radii[i], -ang.cos() * ring_radii[i]), ring_cols[i]);
+                }
 
                 // Engraved compass cardinal marks inside the brass rim
                 let cfont = egui::FontId::proportional(13.0);
@@ -540,18 +597,19 @@ fn draw_spyglass_modal(ctx: &egui::Context, state: &mut GameState) {
                 ui.add_space(6.0);
                 ui.label(RichText::new("The Conjunction Etched in Glass").italics().size(13.0).color(BRASS_LIGHT));
                 ui.add_space(4.0);
-                ui.label(RichText::new("Ruby Outer — Dawn's Horizon").size(12.0).color(Color32::from_rgb(255, 146, 124)));
-                ui.label(RichText::new("Sapphire Middle — Polar Anchor").size(12.0).color(SAPPHIRE));
-                ui.label(RichText::new("Emerald Inner — Seaward Trade").size(12.0).color(EMERALD));
+                ui.label(RichText::new(format!("Ruby Outer — {}", COMPASS_POETIC[state.astrolabe_targets[0]].0)).size(12.0).color(Color32::from_rgb(255, 146, 124)));
+                ui.label(RichText::new(format!("Sapphire Middle — {}", COMPASS_POETIC[state.astrolabe_targets[1]].0)).size(12.0).color(SAPPHIRE));
+                ui.label(RichText::new(format!("Emerald Inner — {}", COMPASS_POETIC[state.astrolabe_targets[2]].0)).size(12.0).color(EMERALD));
                 ui.add_space(10.0);
                 if ui.button("Step Back from Spyglass").clicked() {
                     state.modal = ActiveModal::None;
+                    actions.modal_closed_by_click = true;
                 }
             });
         });
 }
 
-fn draw_help_modal(ctx: &egui::Context, state: &mut GameState) {
+fn draw_help_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut UiActions) {
     egui::Window::new("Expedition Guide")
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .collapsible(false)
@@ -563,9 +621,9 @@ fn draw_help_modal(ctx: &egui::Context, state: &mut GameState) {
             ui.label("Click / E Interact · J Journal & Live Map · M Mute · H Help · Esc Close");
             ui.add_space(12.0);
             ui.label(RichText::new("EXPEDITION THREADS").strong().color(BRASS_LIGHT));
-            ui.label(format!("{} Boiler Foundry (West) — bring Alpha, Beta & Gamma into six-bar harmony (see Page II)", if state.foundry_solved { "[x]" } else { "[ ]" }));
-            ui.label(format!("{} Resonance Conservatory (East) — sound Clara's cadence on the great organ (Phonograph / Page III)", if state.conservatory_solved { "[x]" } else { "[ ]" }));
-            ui.label(format!("{} Celestial Observatory (NW) — align the three rings to the Conjunction (NE Lookout Spyglass / Page IV)", if state.observatory_solved { "[x]" } else { "[ ]" }));
+            ui.label(format!("{} Boiler Foundry (West) — balance Alpha, Beta & Gamma (clue: Page II in the Conservatory)", if state.foundry_solved { "[x]" } else { "[ ]" }));
+            ui.label(format!("{} Resonance Conservatory (East) — sound Clara's cadence (clues: Phonograph in Plaza / Page III in Foundry)", if state.conservatory_solved { "[x]" } else { "[ ]" }));
+            ui.label(format!("{} Celestial Observatory (NW) — align the three rings (clues: Spyglass & Page IV in the Lookout)", if state.observatory_solved { "[x]" } else { "[ ]" }));
             ui.label(format!("{} Pull the Master Ignition Lever between the twin Tesla coils in Central Plaza", if state.bridge_lowered { "[x]" } else { "[ ]" }));
             ui.label(format!("{} Cross the North Chasm and awaken the Aetherium Linking Engine", if state.awakened { "[x]" } else { "[ ]" }));
             ui.add_space(12.0);
@@ -573,6 +631,7 @@ fn draw_help_modal(ctx: &egui::Context, state: &mut GameState) {
             ui.add_space(14.0);
             if ui.button("Close [Esc]").clicked() {
                 state.modal = ActiveModal::None;
+                actions.modal_closed_by_click = true;
             }
         });
 }
@@ -603,11 +662,14 @@ fn draw_victory_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut 
                     ui.add_space(26.0);
                     ui.label(RichText::new(format!("PAGES: {} / 4", state.pages_found_count())).strong().color(AMBER));
                 });
+                ui.add_space(6.0);
+                ui.label(RichText::new(format!("ALMANAC #{}", state.seed_code())).size(12.0).color(BRASS_MID));
                 ui.add_space(26.0);
                 ui.horizontal(|ui| {
                     ui.add_space(90.0);
                     if ui.button("Continue Exploring").clicked() {
                         state.modal = ActiveModal::None;
+                        actions.modal_closed_by_click = true;
                     }
                     ui.add_space(18.0);
                     let replay = egui::Button::new(RichText::new("Play Again").strong().color(INK)).fill(BRASS_LIGHT);

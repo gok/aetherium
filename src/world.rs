@@ -5,6 +5,15 @@ pub struct Obstacle {
     pub radius: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct WallSegment {
+    pub ax: f32,
+    pub az: f32,
+    pub bx: f32,
+    pub bz: f32,
+    pub radius: f32,
+}
+
 fn segment_projection(x: f32, z: f32, ax: f32, az: f32, bx: f32, bz: f32) -> (f32, f32) {
     let dx = bx - ax;
     let dz = bz - az;
@@ -89,47 +98,52 @@ pub fn get_terrain_height(x: f32, z: f32, bridge_lowered: bool) -> f32 {
     h
 }
 
-pub fn is_walkable(x: f32, z: f32, bridge_lowered: bool, obstacles: &[Obstacle]) -> bool {
+pub fn is_walkable(x: f32, z: f32, bridge_lowered: bool, obstacles: &[Obstacle], walls: &[WallSegment]) -> bool {
     for o in obstacles {
         if (x - o.x).hypot(z - o.z) < o.radius {
             return false;
         }
     }
+    for w in walls {
+        if segment_projection(x, z, w.ax, w.az, w.bx, w.bz).1 < w.radius {
+            return false;
+        }
+    }
 
-    if x.abs() <= 3.6 && (21.8..=37.4).contains(&z) {
+    if x.abs() <= 2.92 && (21.8..=37.4).contains(&z) {
         return true;
     }
-    if x.abs() <= 3.4 && (11.5..=22.4).contains(&z) {
+    if x.abs() <= 2.85 && (11.5..=22.4).contains(&z) {
         return true;
     }
     if x.hypot(z) <= 13.4 {
         return true;
     }
-    if (-25.0..=-9.5).contains(&x) && (-0.6..=6.6).contains(&z) {
+    if (-25.0..=-9.5).contains(&x) && (0.25..=5.75).contains(&z) {
         return true;
     }
     if (x + 32.0).hypot(z - 4.0) <= 10.6 {
         return true;
     }
-    if (9.5..=25.0).contains(&x) && (-0.6..=6.6).contains(&z) {
+    if (9.5..=25.0).contains(&x) && (0.25..=5.75).contains(&z) {
         return true;
     }
     if (x - 32.0).hypot(z - 4.0) <= 10.6 {
         return true;
     }
-    if segment_projection(x, z, -8.5, -8.5, -16.5, -16.5).1 <= 2.9 {
+    if segment_projection(x, z, -8.5, -8.5, -16.5, -16.5).1 <= 2.45 {
         return true;
     }
     if (x + 22.0).hypot(z + 22.0) <= 9.6 {
         return true;
     }
-    if segment_projection(x, z, 8.5, -8.5, 15.2, -15.2).1 <= 2.7 {
+    if segment_projection(x, z, 8.5, -8.5, 15.2, -15.2).1 <= 2.25 {
         return true;
     }
     if (x - 20.0).hypot(z + 20.0) <= 8.5 {
         return true;
     }
-    if bridge_lowered && x.abs() <= 2.9 && (-34.2..=-12.5).contains(&z) {
+    if bridge_lowered && x.abs() <= 2.30 && (-34.2..=-12.5).contains(&z) {
         return true;
     }
     if x.hypot(z + 42.0) <= 10.2 {
@@ -167,7 +181,7 @@ pub fn get_region_name(x: f32, z: f32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{GameState, ASTROLABE_TARGETS, ORGAN_TARGET};
+    use crate::state::GameState;
 
     #[test]
     fn terrain_heights_on_plateaus_and_ramps() {
@@ -188,31 +202,113 @@ mod tests {
     #[test]
     fn drawbridge_walkability_gate() {
         let obs = Vec::new();
-        assert!(!is_walkable(0.0, -22.0, false, &obs));
-        assert!(is_walkable(0.0, -22.0, true, &obs));
-        assert!(is_walkable(-2.5, -22.0, true, &obs));
-        assert!(!is_walkable(4.5, -22.0, true, &obs));
+        let walls = Vec::new();
+        assert!(!is_walkable(0.0, -22.0, false, &obs, &walls));
+        assert!(is_walkable(0.0, -22.0, true, &obs, &walls));
+        assert!(is_walkable(-2.1, -22.0, true, &obs, &walls));
+        assert!(!is_walkable(-2.8, -22.0, true, &obs, &walls));
+        assert!(!is_walkable(2.8, -22.0, true, &obs, &walls));
+        assert!(!is_walkable(4.5, -22.0, true, &obs, &walls));
     }
 
     #[test]
-    fn foundry_has_unique_six_bar_solution() {
-        let mut solutions = Vec::new();
-        for mask in 0..16u8 {
-            let mut st = GameState::default();
-            for i in 0..4 {
-                st.foundry_valves[i] = (mask >> i) & 1 == 1;
-            }
-            if st.is_foundry_equilibrium() {
-                solutions.push(st.foundry_valves);
+    fn railings_block_walking_through_while_entrances_stay_open() {
+        use std::f32::consts::TAU;
+        let scene = crate::scene::WorldScene::new();
+        let ok = |x: f32, z: f32| is_walkable(x, z, true, &scene.obstacles, &scene.walls);
+
+        // Arrival Pier & Lectern I approach
+        assert!(ok(0.0, 35.0));
+        assert!(ok(0.0, 30.0));
+        assert!(ok(1.4, 29.0));
+        assert!(!ok(-3.4, 30.0));
+        assert!(!ok(3.4, 30.0));
+        assert!(!ok(-3.1, 30.0));
+        assert!(!ok(3.1, 30.0));
+
+        // Central Plaza balustrades
+        for ang in [0.92_f32, 2.22_f32] {
+            assert!(!ok(ang.cos() * 13.0, ang.sin() * 13.0));
+            assert!(!ok(ang.cos() * 12.7, ang.sin() * 12.7));
+            assert!(ok(ang.cos() * 9.0, ang.sin() * 9.0));
+        }
+
+        // West & East causeway railings
+        for sx in [-17.25_f32, 17.25_f32] {
+            assert!(ok(sx, 3.0));
+            assert!(!ok(sx, -0.26));
+            assert!(!ok(sx, 6.26));
+        }
+
+        // Lookout Gazebo perimeter railings (i=2 stays open)
+        assert!(ok(20.0, -20.0));
+        for i in 0..6 {
+            let a1 = (i as f32 / 6.0) * TAU;
+            let a2 = ((i + 1) as f32 / 6.0) * TAU;
+            let mx = 20.0 + (a1.cos() + a2.cos()) * 0.5 * 5.2;
+            let mz = -20.0 + (a1.sin() + a2.sin()) * 0.5 * 5.2;
+            if i == 2 {
+                assert!(ok(mx, mz), "gazebo entrance should be open");
+            } else {
+                assert!(!ok(mx, mz), "gazebo railing segment {i} should block");
             }
         }
-        assert_eq!(solutions.len(), 1);
-        assert_eq!(solutions[0], [true, false, true, true]);
+        // Relocated Brass Phonograph in Central Plaza (old Conservatory spot is now clear)
+        assert!(!ok(5.8, -2.0));
+        assert!(ok(4.6, -1.2));
+        assert!(ok(30.4, -0.6));
+    }
+
+    #[test]
+    fn randomized_puzzles_are_uniquely_solvable_and_varied() {
+        use std::collections::HashSet;
+        let mut foundry_targets = HashSet::new();
+        let mut organ_targets = HashSet::new();
+        let mut astrolabe_targets = HashSet::new();
+
+        for seed in 1u64..=60 {
+            let mut st = GameState::with_seed(seed);
+            assert!([5, 6, 7].contains(&st.foundry_target));
+            assert!(!st.is_foundry_equilibrium());
+            foundry_targets.insert(st.foundry_target);
+
+            let mut solutions = 0usize;
+            for mask in 1u8..16 {
+                for i in 0..4 {
+                    st.foundry_valves[i] = (mask >> i) & 1 == 1;
+                }
+                if st.is_foundry_equilibrium() {
+                    solutions += 1;
+                }
+            }
+            assert_eq!(solutions, 1, "seed {seed} should have unique foundry solution");
+
+            let distinct_notes: HashSet<usize> = st.organ_target.iter().copied().collect();
+            assert!(distinct_notes.len() >= 3);
+            assert!(!((st.organ_target[0] == st.organ_target[1] && st.organ_target[1] == st.organ_target[2])
+                || (st.organ_target[1] == st.organ_target[2] && st.organ_target[2] == st.organ_target[3])));
+            assert_ne!(st.organ_stops, st.organ_target);
+            organ_targets.insert(st.organ_target);
+
+            let distinct_bearings: HashSet<usize> = st.astrolabe_targets.iter().copied().collect();
+            assert_eq!(distinct_bearings.len(), 3);
+            for i in 0..3 {
+                assert_ne!(st.astrolabe_steps[i], st.astrolabe_targets[i]);
+            }
+            astrolabe_targets.insert(st.astrolabe_targets);
+
+            for page_idx in 0..4 {
+                assert!(!st.journal_page_prose(page_idx).is_empty());
+            }
+        }
+        assert!(foundry_targets.len() >= 2);
+        assert!(organ_targets.len() >= 20);
+        assert!(astrolabe_targets.len() >= 20);
     }
 
     #[test]
     fn organ_and_astrolabe_validation_and_master_gate() {
-        let mut st = GameState::default();
+        let mut st = GameState::with_seed(42);
         assert!(!st.is_organ_tuned());
         assert!(!st.is_astrolabe_aligned());
         assert!(st.try_lower_bridge().is_err());
@@ -225,9 +321,9 @@ mod tests {
         assert!(st.try_lower_bridge().is_ok());
         assert!(st.bridge_lowered);
 
-        st.organ_stops = ORGAN_TARGET;
+        st.organ_stops = st.organ_target;
         assert!(st.is_organ_tuned());
-        st.astrolabe_steps = ASTROLABE_TARGETS;
+        st.astrolabe_steps = st.astrolabe_targets;
         assert!(st.is_astrolabe_aligned());
     }
 }

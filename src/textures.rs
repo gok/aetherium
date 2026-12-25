@@ -1,7 +1,7 @@
 use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 use std::f32::consts::{PI, TAU};
 
-use crate::state::{COMPASS_LABELS, ORGAN_NOTES, VALVE_SPECS};
+use crate::state::{GameState, COMPASS_LABELS, ORGAN_NOTES, VALVE_NAMES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(usize)]
@@ -896,7 +896,7 @@ pub fn render_gauge_rgba(label: &str, value: i32, target: i32, solved: bool) -> 
     let start_a = PI * 0.75;
     let span = PI * 1.5;
 
-    // Smooth anti-aliased colored gauge arcs (green target band at 6, red danger zone above 7.2)
+    // Smooth anti-aliased colored gauge arcs (fixed danger zone above 7.5; target glows green only when solved)
     for y in 0..h {
         for x in 0..w {
             let dx = x as f32 - cx;
@@ -907,10 +907,10 @@ pub fn render_gauge_rgba(label: &str, value: i32, target: i32, solved: bool) -> 
             if ang < start_a { ang += TAU; }
             if ang > start_a + span { continue; }
             let val = ((ang - start_a) / span) * 9.0;
-            if (val - target as f32).abs() <= 0.42 {
+            if solved && (val - target as f32).abs() <= 0.42 {
                 let edge = smooth_t((1.0 - ((d - 184.0).abs() - 10.0).max(0.0) / 4.0).clamp(0.0, 1.0));
                 blend_px(&mut buf, w, h, x as i32, y as i32, [28, 166, 86], 0.92 * edge);
-            } else if val >= 7.2 {
+            } else if val >= 7.5 {
                 let edge = smooth_t((1.0 - ((d - 184.0).abs() - 5.0).max(0.0) / 3.0).clamp(0.0, 1.0));
                 blend_px(&mut buf, w, h, x as i32, y as i32, [196, 52, 38], 0.85 * edge);
             }
@@ -923,27 +923,27 @@ pub fn render_gauge_rgba(label: &str, value: i32, target: i32, solved: bool) -> 
         let a = start_a + (i as f32 / 18.0) * span;
         let r_in = if major { 164.0 } else { 176.0 };
         let r_out = 202.0;
-        let col = if i == target * 2 { [16, 128, 60] } else { [42, 26, 12] };
+        let col = if solved && i == target * 2 { [16, 128, 60] } else { [42, 26, 12] };
         draw_aa_line(
             &mut buf, w, h,
             cx + a.cos() * r_in, cy + a.sin() * r_in,
             cx + a.cos() * r_out, cy + a.sin() * r_out,
-            if i == target * 2 { 6.5 } else if major { 4.2 } else { 2.0 },
+            if solved && i == target * 2 { 6.5 } else if major { 4.2 } else { 2.0 },
             col,
         );
     }
     let font_num = epaint_default_fonts::HACK_REGULAR;
     for i in 0..=9 {
         let a = start_a + (i as f32 / 9.0) * span;
-        let col = if i == target { [14, 120, 56] } else { [44, 28, 14] };
+        let col = if solved && i == target { [14, 120, 56] } else { [44, 28, 14] };
         draw_ttf_at(&mut buf, w, h, font_num, &i.to_string(), cx + a.cos() * 136.0, cy + a.sin() * 136.0, 34.0, col);
     }
 
     // Smooth TrueType label & live pressure readout
     draw_ttf_centered(&mut buf, w, h, epaint_default_fonts::UBUNTU_LIGHT, label, 336.0, 38.0, 260.0, [48, 30, 14], 2.0);
-    let val_col = if value == target {
+    let val_col = if solved {
         [14, 124, 58]
-    } else if value > target {
+    } else if value > 7 {
         [180, 42, 30]
     } else {
         [72, 48, 22]
@@ -965,6 +965,22 @@ pub fn render_astrolabe_readout_rgba(steps: [usize; 3]) -> (u32, u32, Vec<u8>) {
         draw_ttf_at(&mut buf, w, h, epaint_default_fonts::HACK_REGULAR, COMPASS_LABELS[steps[i] % 8], cx, 205.0, 112.0, [255, 245, 224]);
     }
     (w, h, buf)
+}
+
+pub fn render_valve_plaque_rgba(idx: usize, deltas: [i32; 3]) -> (u32, u32, Vec<u8>) {
+    let name = VALVE_NAMES[idx.min(3)].1;
+    let tally = GameState::valve_tally_str(deltas);
+    let buf = make_plaque_rgba(
+        name,
+        &tally,
+        [28, 18, 10, 255],
+        [220, 178, 92, 255],
+        [246, 228, 184],
+        [208, 180, 128],
+        512,
+        192,
+    );
+    (512, 192, buf)
 }
 
 pub fn render_pipe_plaque_rgba(pipe_idx: usize, stop_idx: usize) -> (u32, u32, Vec<u8>) {
@@ -1023,7 +1039,7 @@ pub fn generate_texture_set(id: TexId) -> TextureSet {
             TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
         }
         TexId::SignArch => plaque(1024, 320, "AETHERIUM", "THE CLOCKWORK ISLE"),
-        TexId::SignFoundry => plaque(1024, 320, "BOILER FOUNDRY", "6-BAR EQUILIBRIUM"),
+        TexId::SignFoundry => plaque(1024, 320, "BOILER FOUNDRY", "STEAM MANIFOLD"),
         TexId::SignConservatory => plaque(1024, 320, "CONSERVATORY", "THE HARMONIC ORGAN"),
         TexId::SignObservatory => plaque(1024, 320, "OBSERVATORY", "CELESTIAL ASTROLABE"),
         TexId::SignSanctum => plaque(1024, 320, "CHRONO-VAULT", "LINKING ENGINE"),
@@ -1031,10 +1047,22 @@ pub fn generate_texture_set(id: TexId) -> TextureSet {
         TexId::SignVentReset => plaque(512, 192, "VENT RESET", "CLOSE ALL"),
         TexId::SignPhono => plaque(512, 192, "PHONOGRAPH", "HEAR MOTIF"),
         TexId::SignSoundOrgan => plaque(512, 192, "SOUND ORGAN", "TEST CHORD"),
-        TexId::ValvePlaque0 => plaque(512, 192, VALVE_SPECS[0].1, VALVE_SPECS[0].3),
-        TexId::ValvePlaque1 => plaque(512, 192, VALVE_SPECS[1].1, VALVE_SPECS[1].3),
-        TexId::ValvePlaque2 => plaque(512, 192, VALVE_SPECS[2].1, VALVE_SPECS[2].3),
-        TexId::ValvePlaque3 => plaque(512, 192, VALVE_SPECS[3].1, VALVE_SPECS[3].3),
+        TexId::ValvePlaque0 => {
+            let (w, h, albedo) = render_valve_plaque_rgba(0, [3, 2, 0]);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::ValvePlaque1 => {
+            let (w, h, albedo) = render_valve_plaque_rgba(1, [2, 3, 2]);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::ValvePlaque2 => {
+            let (w, h, albedo) = render_valve_plaque_rgba(2, [1, 3, 3]);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::ValvePlaque3 => {
+            let (w, h, albedo) = render_valve_plaque_rgba(3, [2, 1, 3]);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
         TexId::PipePlaque0 => {
             let (w, h, albedo) = render_pipe_plaque_rgba(0, 1);
             TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
