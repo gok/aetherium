@@ -1,5 +1,7 @@
 pub mod audio;
 pub mod geometry;
+#[cfg(target_os = "macos")]
+pub mod metalfx;
 pub mod player;
 pub mod renderer;
 pub mod scene;
@@ -27,8 +29,9 @@ use state::{
     ORGAN_NOTES,
 };
 use textures::{
-    render_astrolabe_readout_rgba, render_gauge_rgba, render_pipe_plaque_rgba,
-    render_valve_plaque_rgba, TexId,
+    render_astrolabe_readout_rgba, render_beacon_seal_rgba, render_chronometer_dial_rgba,
+    render_gauge_rgba, render_pipe_plaque_rgba, render_valve_plaque_rgba, render_vault_seal_rgba,
+    TexId,
 };
 
 pub struct GpuContext {
@@ -374,7 +377,7 @@ impl App {
         self.audio.unlock();
         match action {
             InteractAction::CollectPage(idx) => {
-                if idx < 4 {
+                if idx < state::JOURNAL_PAGES.len() {
                     let is_new = !self.state.collected_pages[idx];
                     self.state.collected_pages[idx] = true;
                     self.audio.play_page();
@@ -392,6 +395,7 @@ impl App {
                 self.state.dirty_gauges = true;
                 if self.state.is_foundry_equilibrium() && !self.state.foundry_solved {
                     self.state.foundry_solved = true;
+                    self.state.dirty_beacons = true;
                     self.audio.play_surge();
                     self.state.show_toast(
                         format!(
@@ -459,6 +463,7 @@ impl App {
                 if self.state.is_astrolabe_aligned() {
                     if !self.state.observatory_solved {
                         self.state.observatory_solved = true;
+                        self.state.dirty_beacons = true;
                         self.audio.play_surge();
                         self.state.show_toast("Starlight pours through the brass dome — the Sapphire Conduit locks into the Orrery!", 5.6);
                         self.check_all_conduits();
@@ -478,6 +483,53 @@ impl App {
                 self.audio.play_ratchet();
                 self.state.modal = ActiveModal::Spyglass;
             }
+            InteractAction::InspectTelegraph => {
+                self.audio.play_ratchet();
+                self.state.modal = ActiveModal::Telegraph;
+            }
+            InteractAction::CycleChronoHour => {
+                self.state.chrono_hour = (self.state.chrono_hour % 12) + 1;
+                self.state.dirty_chrono = true;
+                self.audio.play_ratchet();
+            }
+            InteractAction::CycleChronoQuarter => {
+                self.state.chrono_quarter = (self.state.chrono_quarter + 1) % 4;
+                self.state.dirty_chrono = true;
+                self.audio.play_ratchet();
+            }
+            InteractAction::CycleChronoTide => {
+                self.state.chrono_tide = (self.state.chrono_tide + 1) % 4;
+                self.state.dirty_chrono = true;
+                self.audio.play_ratchet();
+            }
+            InteractAction::TestChronometer => {
+                self.audio.play_lever();
+                if self.state.is_chrono_aligned() {
+                    if !self.state.chrono_solved {
+                        self.state.chrono_solved = true;
+                        self.state.dirty_chrono = true;
+                        self.state.dirty_beacons = true;
+                        self.audio.play_surge();
+                        self.state.show_toast("The brass escapement rings like a harbor bell — the Violet Chrono Conduit awakens!", 5.8);
+                        self.check_all_conduits();
+                    }
+                } else {
+                    self.state.show_toast("The escapement catches out of phase — pair the Arrival Pier Semaphore watch with Observatory Page V's tide.", 5.0);
+                }
+            }
+            InteractAction::CycleVaultSeal(idx) => {
+                if !self.state.vault_unlocked {
+                    self.state.vault_seals[idx] = (self.state.vault_seals[idx] + 1) % 4;
+                    self.state.dirty_vault[idx] = true;
+                    self.audio.play_ratchet();
+                    if self.state.is_vault_aligned() {
+                        self.state.vault_unlocked = true;
+                        self.state.dirty_vault = [true; 4];
+                        self.audio.play_surge();
+                        self.state.show_toast("The four Chrono-Vault seals shatter in unison — the Aetherium Linking Engine stands unsealed!", 6.2);
+                    }
+                }
+            }
             InteractAction::PullMasterIgnition => match self.state.try_lower_bridge() {
                 Ok(()) => {
                     self.audio.play_lever();
@@ -490,7 +542,10 @@ impl App {
                 }
             },
             InteractAction::ActivateLinkingEngine => {
-                if !self.state.awakened {
+                if !self.state.vault_unlocked {
+                    self.audio.play_error();
+                    self.state.show_toast("The Aether containment cage holds fast — set the four Vault Resonators to match the glowing Roman numerals on the awakened Orrery beacons in Central Plaza.", 6.0);
+                } else if !self.state.awakened {
                     self.state.awakened = true;
                     self.state.awakened_timer = 0.0;
                     self.audio.play_finale();
@@ -503,8 +558,8 @@ impl App {
     }
 
     fn check_all_conduits(&mut self) {
-        if self.state.conduits_lit_count() == 3 {
-            self.state.show_toast("All three conduits blaze toward the Orrery! Pull the Master Ignition lever between the Tesla coils.", 6.4);
+        if self.state.conduits_lit_count() == 4 {
+            self.state.show_toast("All four conduits blaze toward the Orrery! Note each beacon's glowing seal, then pull the Master Ignition lever.", 6.4);
         }
     }
 
@@ -565,6 +620,7 @@ impl App {
             if self.state.is_organ_tuned() {
                 if !self.state.conservatory_solved {
                     self.state.conservatory_solved = true;
+                    self.state.dirty_beacons = true;
                     self.audio.play_surge();
                     self.state.show_toast("Emerald light floods the glass dome — Clara's cadence rings across the bay!", 5.6);
                     self.check_all_conduits();
@@ -686,6 +742,38 @@ impl App {
             let (w, h, rgba) = render_astrolabe_readout_rgba(self.state.astrolabe_steps);
             gpu.renderer.update_texture(TexId::AstrolabeReadout, w, h, &rgba);
         }
+        if self.state.dirty_chrono {
+            self.state.dirty_chrono = false;
+            let (w, h, rgba) = render_chronometer_dial_rgba(
+                self.state.chrono_hour,
+                self.state.chrono_quarter,
+                self.state.chrono_tide,
+                self.state.chrono_solved,
+            );
+            gpu.renderer.update_texture(TexId::ChronometerDial, w, h, &rgba);
+        }
+        if self.state.dirty_beacons {
+            self.state.dirty_beacons = false;
+            let b_texs = [TexId::BeaconSeal0, TexId::BeaconSeal1, TexId::BeaconSeal2, TexId::BeaconSeal3];
+            let lits = [
+                self.state.foundry_solved,
+                self.state.conservatory_solved,
+                self.state.observatory_solved,
+                self.state.chrono_solved,
+            ];
+            for cid in 0..4 {
+                let (w, h, rgba) = render_beacon_seal_rgba(cid, self.state.beacon_seal_order(cid), lits[cid]);
+                gpu.renderer.update_texture(b_texs[cid], w, h, &rgba);
+            }
+        }
+        let v_seal_texs = [TexId::VaultSeal0, TexId::VaultSeal1, TexId::VaultSeal2, TexId::VaultSeal3];
+        for slot in 0..4 {
+            if self.state.dirty_vault[slot] {
+                self.state.dirty_vault[slot] = false;
+                let (w, h, rgba) = render_vault_seal_rgba(slot, self.state.vault_seals[slot], self.state.vault_unlocked);
+                gpu.renderer.update_texture(v_seal_texs[slot], w, h, &rgba);
+            }
+        }
 
         // Build scene draw commands & frame uniform
         let (frame_u, draws) = self.scene.build_frame(&self.state, t, view_proj, cam_pos, hovered_action);
@@ -757,12 +845,13 @@ impl App {
             Err(_) => return,
         };
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = gpu.renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("main-encoder"),
-        });
 
-        // 1. 3D Scene Pass (Metal / WebGPU)
-        gpu.renderer.encode_scene(&mut encoder, &view, &frame_u, &draws);
+        // 1. 3D Scene Pass (Metal / MetalFX / WebGPU)
+        gpu.renderer.render_scene(&view, &frame_u, &draws);
+
+        let mut encoder = gpu.renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("egui-encoder"),
+        });
 
         // 2. Shared Victorian egui Overlay Pass
         for (id, delta) in &full_output.textures_delta.set {
@@ -843,6 +932,7 @@ impl ApplicationHandler<AppEvent> for App {
                 Ok(gpu) => {
                     self.state.backend_name = gpu.renderer.backend_name.clone();
                     self.state.adapter_name = gpu.renderer.adapter_name.clone();
+                    self.state.metalfx_label = gpu.renderer.metalfx_status_label();
                     self.gpu = Some(gpu);
                 }
                 Err(e) => {
@@ -964,6 +1054,7 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::Resized(sz) => {
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize(sz);
+                    self.state.metalfx_label = gpu.renderer.metalfx_status_label();
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -1003,6 +1094,16 @@ impl ApplicationHandler<AppEvent> for App {
                                 KeyCode::KeyM if !ke.repeat => {
                                     self.state.muted = !self.state.muted;
                                     self.audio.muted = self.state.muted;
+                                }
+                                #[cfg(target_os = "macos")]
+                                KeyCode::KeyF if !ke.repeat => {
+                                    if let Some(gpu) = &mut self.gpu {
+                                        let next = !gpu.renderer.metalfx_enabled;
+                                        gpu.renderer.set_metalfx_enabled(next);
+                                        let lbl = gpu.renderer.metalfx_status_label();
+                                        self.state.metalfx_label = lbl.clone();
+                                        self.state.show_toast(format!("Upscaling: {lbl}"), 3.2);
+                                    }
                                 }
                                 KeyCode::Escape if !ke.repeat => {
                                     if !matches!(self.state.modal, ActiveModal::None) {
@@ -1225,6 +1326,100 @@ pub fn run_smoke_test() -> Result<(), String> {
             w * h,
             varied
         );
+
+        #[cfg(target_os = "macos")]
+        {
+            let (mw, mh) = (1280u32, 720u32);
+            renderer.set_metalfx_enabled(true);
+            renderer.ensure_depth_size(mw, mh);
+            let mfx_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("smoke-metalfx-color"),
+                size: wgpu::Extent3d { width: mw, height: mh, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: fmt,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let mfx_view = mfx_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let mproj = Mat4::perspective_rh(62.0_f32.to_radians(), mw as f32 / mh as f32, 0.15, 340.0);
+            let (mfu, mdraws) = scene.build_frame(&state, 1.25, mproj * view, cam_pos, None);
+            renderer.render_scene(&mfx_view, &mfu, &mdraws);
+            let bpr = mw * 4;
+            let mbuf = renderer.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("smoke-metalfx-read"),
+                size: (bpr * mh) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("smoke-mfx-copy") });
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &mfx_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &mbuf,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(bpr),
+                        rows_per_image: Some(mh),
+                    },
+                },
+                wgpu::Extent3d { width: mw, height: mh, depth_or_array_layers: 1 },
+            );
+            renderer.queue.submit(Some(enc.finish()));
+            let mslice = mbuf.slice(..);
+            let (mtx, mrx) = std::sync::mpsc::channel();
+            mslice.map_async(wgpu::MapMode::Read, move |res| {
+                let _ = mtx.send(res);
+            });
+            renderer.device.poll(wgpu::Maintain::Wait);
+            mrx.recv().map_err(|e| format!("recv error: {e}"))?.map_err(|e| format!("map error: {e}"))?;
+            let mdata = mslice.get_mapped_range();
+            let mut mnz = 0usize;
+            let mfirst = [mdata[0], mdata[1], mdata[2]];
+            let mut mvaried = false;
+            let mut min_rgb = [255u8; 3];
+            let mut sum_rgb = [0u64; 3];
+            for px in mdata.chunks_exact(4) {
+                if px[0] > 0 || px[1] > 0 || px[2] > 0 { mnz += 1; }
+                if px[0] != mfirst[0] || px[1] != mfirst[1] || px[2] != mfirst[2] { mvaried = true; }
+                for c in 0..3 {
+                    min_rgb[c] = min_rgb[c].min(px[c]);
+                    sum_rgb[c] += px[c] as u64;
+                }
+            }
+            let total_px = (mw * mh) as usize;
+            let avg_rgb = [
+                sum_rgb[0] as f64 / total_px as f64,
+                sum_rgb[1] as f64 / total_px as f64,
+                sum_rgb[2] as f64 / total_px as f64,
+            ];
+            drop(mdata);
+            mbuf.unmap();
+            let usages = renderer.metalfx_required_usages();
+            let pct = mnz as f64 * 100.0 / total_px as f64;
+            println!(
+                "METALFX_SMOKE_OK: {} | nonzero={}/{} ({:.2}%) varied={} | min_rgb={:?} avg_rgb=({:.1},{:.1},{:.1}) | required_usages={:?}",
+                renderer.metalfx_status_label(),
+                mnz,
+                total_px,
+                pct,
+                mvaried,
+                min_rgb,
+                avg_rgb[0],
+                avg_rgb[1],
+                avg_rgb[2],
+                usages
+            );
+            if pct <= 95.0 || !mvaried {
+                return Err(format!("MetalFX frame anomaly (nonzero={mnz}/{total_px} = {pct:.2}%, varied={mvaried})"));
+            }
+        }
         Ok(())
     })
 }
@@ -1251,50 +1446,49 @@ pub fn run_bench() -> Result<(), String> {
         let target = Vec3::new(-28.0, 8.5, 4.0);
 
         for &(w, h) in &[(1920u32, 1080u32), (2560u32, 1520u32)] {
-            renderer.ensure_depth_size(w, h);
-            let color_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("bench-color"),
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: fmt,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
-            let aspect = w as f32 / h as f32;
-            let proj = Mat4::perspective_rh(62.0_f32.to_radians(), aspect, 0.15, 340.0);
-            let view = Mat4::look_at_rh(cam_pos, target, Vec3::Y);
-            let vp = proj * view;
+            for &mfx in &[false, true] {
+                renderer.set_metalfx_enabled(mfx);
+                renderer.ensure_depth_size(w, h);
+                let color_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("bench-color"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: fmt,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                });
+                let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                let aspect = w as f32 / h as f32;
+                let proj = Mat4::perspective_rh(62.0_f32.to_radians(), aspect, 0.15, 340.0);
+                let view = Mat4::look_at_rh(cam_pos, target, Vec3::Y);
+                let vp = proj * view;
 
-            // Warmup
-            for i in 0..5 {
-                let (frame_u, draws) = scene.build_frame(&state, 2.0 + i as f32 * 0.016, vp, cam_pos, None);
-                let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("bench-warm") });
-                renderer.encode_scene(&mut encoder, &color_view, &frame_u, &draws);
-                renderer.queue.submit(Some(encoder.finish()));
-                renderer.device.poll(wgpu::Maintain::Wait);
-            }
+                // Warmup
+                for i in 0..5 {
+                    let (frame_u, draws) = scene.build_frame(&state, 2.0 + i as f32 * 0.016, vp, cam_pos, None);
+                    renderer.render_scene(&color_view, &frame_u, &draws);
+                    renderer.device.poll(wgpu::Maintain::Wait);
+                }
 
-            // Timed batch of 30 frames
-            let t0 = Instant::now();
-            let frames = 30usize;
-            for i in 0..frames {
-                let (frame_u, draws) = scene.build_frame(&state, 3.0 + i as f32 * 0.016, vp, cam_pos, None);
-                let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("bench-enc") });
-                renderer.encode_scene(&mut encoder, &color_view, &frame_u, &draws);
-                renderer.queue.submit(Some(encoder.finish()));
-                renderer.device.poll(wgpu::Maintain::Wait);
+                // Timed batch of 30 frames
+                let t0 = Instant::now();
+                let frames = 30usize;
+                for i in 0..frames {
+                    let (frame_u, draws) = scene.build_frame(&state, 3.0 + i as f32 * 0.016, vp, cam_pos, None);
+                    renderer.render_scene(&color_view, &frame_u, &draws);
+                    renderer.device.poll(wgpu::Maintain::Wait);
+                }
+                let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                let avg_ms = elapsed_ms / frames as f64;
+                let fps = 1000.0 / avg_ms;
+                let (total, sh, op, tr, st) = renderer.last_frame_stats;
+                println!(
+                    "METAL_BENCH_OK: {} | {}x{} [{}] | {:.2} ms/frame ({:.1} FPS) | draws total={} shadow={} opaque={} trans={} steam={}",
+                    renderer.adapter_name, w, h, renderer.metalfx_status_label(), avg_ms, fps, total, sh, op, tr, st
+                );
             }
-            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            let avg_ms = elapsed_ms / frames as f64;
-            let fps = 1000.0 / avg_ms;
-            let (total, sh, op, tr, st) = renderer.last_frame_stats;
-            println!(
-                "METAL_BENCH_OK: {} ({}) | {}x{} MSAA={}x | {:.2} ms/frame ({:.1} FPS) | draws total={} shadow={} opaque={} trans={} steam={}",
-                renderer.adapter_name, renderer.backend_name, w, h, renderer.msaa_samples, avg_ms, fps, total, sh, op, tr, st
-            );
         }
         Ok(())
     })

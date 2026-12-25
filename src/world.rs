@@ -257,6 +257,14 @@ mod tests {
         assert!(!ok(5.8, -2.0));
         assert!(ok(4.6, -1.2));
         assert!(ok(30.4, -0.6));
+
+        // 4th Orrery beacon, Page V lectern, and 4 Sanctum Vault Resonators
+        assert!(!ok(2.0, -2.8));
+        assert!(!ok(-25.2, -18.6));
+        for &(vx, vz) in &[(-3.6_f32, -38.4_f32), (3.6, -38.4), (-3.6, -45.6), (3.6, -45.6)] {
+            assert!(!ok(vx, vz));
+        }
+        assert!(ok(0.0, -40.0));
     }
 
     #[test]
@@ -265,6 +273,8 @@ mod tests {
         let mut foundry_targets = HashSet::new();
         let mut organ_targets = HashSet::new();
         let mut astrolabe_targets = HashSet::new();
+        let mut chrono_targets = HashSet::new();
+        let mut vault_targets = HashSet::new();
 
         for seed in 1u64..=60 {
             let mut st = GameState::with_seed(seed);
@@ -297,13 +307,26 @@ mod tests {
             }
             astrolabe_targets.insert(st.astrolabe_targets);
 
-            for page_idx in 0..4 {
+            assert!((1..=12).contains(&st.chrono_target_hour));
+            assert!(st.chrono_target_quarter < 4);
+            assert!(st.chrono_target_tide < 4);
+            assert!(!st.is_chrono_aligned());
+            chrono_targets.insert((st.chrono_target_hour, st.chrono_target_quarter, st.chrono_target_tide));
+
+            let distinct_vault: HashSet<usize> = st.vault_target.iter().copied().collect();
+            assert_eq!(distinct_vault.len(), 4);
+            assert!(!st.is_vault_aligned());
+            vault_targets.insert(st.vault_target);
+
+            for page_idx in 0..5 {
                 assert!(!st.journal_page_prose(page_idx).is_empty());
             }
         }
         assert!(foundry_targets.len() >= 2);
         assert!(organ_targets.len() >= 20);
         assert!(astrolabe_targets.len() >= 20);
+        assert!(chrono_targets.len() >= 20);
+        assert!(vault_targets.len() >= 10);
     }
 
     #[test]
@@ -311,6 +334,8 @@ mod tests {
         let mut st = GameState::with_seed(42);
         assert!(!st.is_organ_tuned());
         assert!(!st.is_astrolabe_aligned());
+        assert!(!st.is_chrono_aligned());
+        assert!(!st.is_vault_aligned());
         assert!(st.try_lower_bridge().is_err());
 
         st.foundry_solved = true;
@@ -318,6 +343,8 @@ mod tests {
         st.conservatory_solved = true;
         assert!(st.try_lower_bridge().is_err());
         st.observatory_solved = true;
+        assert!(st.try_lower_bridge().is_err());
+        st.chrono_solved = true;
         assert!(st.try_lower_bridge().is_ok());
         assert!(st.bridge_lowered);
 
@@ -325,5 +352,11 @@ mod tests {
         assert!(st.is_organ_tuned());
         st.astrolabe_steps = st.astrolabe_targets;
         assert!(st.is_astrolabe_aligned());
+        st.chrono_hour = st.chrono_target_hour;
+        st.chrono_quarter = st.chrono_target_quarter;
+        st.chrono_tide = st.chrono_target_tide;
+        assert!(st.is_chrono_aligned());
+        st.vault_seals = st.vault_target;
+        assert!(st.is_vault_aligned());
     }
 }

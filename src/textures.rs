@@ -1,7 +1,7 @@
 use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 use std::f32::consts::{PI, TAU};
 
-use crate::state::{GameState, COMPASS_LABELS, ORGAN_NOTES, VALVE_NAMES};
+use crate::state::{GameState, CHRONO_QUARTERS, CHRONO_TIDES, COMPASS_LABELS, CONDUIT_SYMBOLS, ORGAN_NOTES, VALVE_NAMES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(usize)]
@@ -44,10 +44,20 @@ pub enum TexId {
     CliffRock,
     Foliage,
     SteamCloud,
+    ChronometerDial,
+    SignChrono,
+    BeaconSeal0,
+    BeaconSeal1,
+    BeaconSeal2,
+    BeaconSeal3,
+    VaultSeal0,
+    VaultSeal1,
+    VaultSeal2,
+    VaultSeal3,
 }
 
 impl TexId {
-    pub const COUNT: usize = 38;
+    pub const COUNT: usize = 48;
 
     pub const fn all() -> [TexId; Self::COUNT] {
         [
@@ -89,6 +99,16 @@ impl TexId {
             Self::CliffRock,
             Self::Foliage,
             Self::SteamCloud,
+            Self::ChronometerDial,
+            Self::SignChrono,
+            Self::BeaconSeal0,
+            Self::BeaconSeal1,
+            Self::BeaconSeal2,
+            Self::BeaconSeal3,
+            Self::VaultSeal0,
+            Self::VaultSeal1,
+            Self::VaultSeal2,
+            Self::VaultSeal3,
         ]
     }
 }
@@ -999,6 +1019,119 @@ pub fn render_pipe_plaque_rgba(pipe_idx: usize, stop_idx: usize) -> (u32, u32, V
     (512, 192, buf)
 }
 
+pub fn render_chronometer_dial_rgba(hour: usize, quarter: usize, tide: usize, solved: bool) -> (u32, u32, Vec<u8>) {
+    let (w, h) = (512u32, 512u32);
+    let mut buf = vec![0u8; (w * h * 4) as usize];
+    let cx = 256.0_f32;
+    let cy = 256.0_f32;
+    let r = 236.0_f32;
+
+    for y in 0..h {
+        for x in 0..w {
+            let d = (x as f32 - cx).hypot(y as f32 - cy);
+            let idx = ((y * w + x) * 4) as usize;
+            if d > r + 4.0 {
+                buf[idx] = 28; buf[idx + 1] = 18; buf[idx + 2] = 12; buf[idx + 3] = 255;
+                continue;
+            }
+            let frac = (d / r).clamp(0.0, 1.0);
+            let vig = 1.0 - frac.powf(3.0) * 0.28;
+            let (br, bg, bb) = if solved { (0.94, 0.87, 1.00) } else { (0.96, 0.91, 0.78) };
+            let rim = smooth_t(((r - d) / 4.5).clamp(0.0, 1.0));
+            buf[idx] = to_u8(lerp(0.24, br * vig, rim));
+            buf[idx + 1] = to_u8(lerp(0.16, bg * vig, rim));
+            buf[idx + 2] = to_u8(lerp(0.10, bb * vig, rim));
+            buf[idx + 3] = 255;
+        }
+    }
+
+    let font_num = epaint_default_fonts::HACK_REGULAR;
+    let numerals = ["XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
+    for i in 0..12 {
+        let a = (i as f32 / 12.0) * TAU - PI * 0.5;
+        let major = i % 3 == 0;
+        draw_aa_line(
+            &mut buf, w, h,
+            cx + a.cos() * if major { 184.0 } else { 194.0 },
+            cy + a.sin() * if major { 184.0 } else { 194.0 },
+            cx + a.cos() * 214.0,
+            cy + a.sin() * 214.0,
+            if major { 6.5 } else { 3.5 },
+            if solved { [92, 42, 168] } else { [42, 26, 12] },
+        );
+        draw_ttf_at(
+            &mut buf, w, h, font_num, numerals[i],
+            cx + a.cos() * 150.0, cy + a.sin() * 150.0,
+            if major { 30.0 } else { 22.0 },
+            [42, 26, 14],
+        );
+    }
+
+    // Engraved bottom tide phase window
+    fill_rect(&mut buf, w, h, 146, 326, 220, 62, [24, 16, 34, 255]);
+    stroke_rect(&mut buf, w, h, 146, 326, 220, 62, 4, if solved { [198, 132, 255, 255] } else { [216, 176, 92, 255] });
+    let tide_lbl = CHRONO_TIDES[tide.min(3)].0;
+    draw_ttf_centered(
+        &mut buf, w, h, font_num,
+        &format!("TIDE: {}", tide_lbl),
+        357.0, 28.0, 196.0,
+        if solved { [230, 196, 255] } else { [248, 224, 164] },
+        1.0,
+    );
+
+    // Crisp hour & minute hands matching actual Chronometer dial state
+    let hr = ((hour.saturating_sub(1)) % 12) as f32;
+    let q = (quarter % 4) as f32;
+    let h_ang = ((hr + q * 0.25) / 12.0) * TAU - PI * 0.5;
+    let m_ang = (q / 4.0) * TAU - PI * 0.5;
+    draw_aa_line(&mut buf, w, h, cx, cy, cx + h_ang.cos() * 102.0, cy + h_ang.sin() * 102.0, 11.0, [32, 20, 12]);
+    draw_aa_line(&mut buf, w, h, cx, cy, cx + m_ang.cos() * 144.0, cy + m_ang.sin() * 144.0, 7.0, if solved { [124, 52, 212] } else { [156, 108, 36] });
+    draw_ttf_centered(
+        &mut buf, w, h, font_num,
+        &format!("{}:{:}", hour, CHRONO_QUARTERS[quarter.min(3)]),
+        196.0, 26.0, 180.0,
+        if solved { [112, 46, 196] } else { [76, 52, 26] },
+        1.0,
+    );
+
+    (w, h, buf)
+}
+
+pub fn render_beacon_seal_rgba(conduit_id: usize, roman_idx: usize, lit: bool) -> (u32, u32, Vec<u8>) {
+    let roman = ["I", "II", "III", "IV"][roman_idx.min(3)];
+    let col = CONDUIT_SYMBOLS[conduit_id.min(3)].2;
+    let rgb = [to_u8(col[0]), to_u8(col[1]), to_u8(col[2])];
+    let text = if lit { roman } else { "?" };
+    let buf = make_plaque_rgba(
+        text,
+        if lit { "SEAL ORDER" } else { "DORMANT" },
+        if lit { [24, 18, 12, 255] } else { [28, 22, 16, 255] },
+        if lit { [rgb[0], rgb[1], rgb[2], 255] } else { [130, 102, 58, 255] },
+        if lit { rgb } else { [128, 112, 88] },
+        if lit { [240, 224, 184] } else { [108, 92, 72] },
+        256,
+        256,
+    );
+    (256, 256, buf)
+}
+
+pub fn render_vault_seal_rgba(slot: usize, symbol: usize, unlocked: bool) -> (u32, u32, Vec<u8>) {
+    let roman = ["I", "II", "III", "IV"][slot.min(3)];
+    let sym = CONDUIT_SYMBOLS[symbol.min(3)];
+    let rgb = [to_u8(sym.2[0]), to_u8(sym.2[1]), to_u8(sym.2[2])];
+    let buf = make_plaque_rgba(
+        &format!("SEAL {}", roman),
+        sym.0,
+        if unlocked { [24, 34, 24, 255] } else { [22, 18, 28, 255] },
+        if unlocked { [102, 242, 182, 255] } else { [rgb[0], rgb[1], rgb[2], 255] },
+        [244, 228, 188],
+        rgb,
+        512,
+        256,
+    );
+    (512, 256, buf)
+}
+
 pub fn generate_texture_set(id: TexId) -> TextureSet {
     let dark = [28, 18, 10, 255];
     let border = [220, 178, 92, 255];
@@ -1087,5 +1220,42 @@ pub fn generate_texture_set(id: TexId) -> TextureSet {
         TexId::CliffRock => make_cliff_rock(),
         TexId::Foliage => make_foliage(),
         TexId::SteamCloud => make_steam_cloud(),
+        TexId::ChronometerDial => {
+            let (w, h, albedo) = render_chronometer_dial_rgba(12, 0, 0, false);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::SignChrono => plaque(512, 192, "CHRONOMETER", "HARBOR WATCH"),
+        TexId::BeaconSeal0 => {
+            let (w, h, albedo) = render_beacon_seal_rgba(0, 0, false);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::BeaconSeal1 => {
+            let (w, h, albedo) = render_beacon_seal_rgba(1, 1, false);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::BeaconSeal2 => {
+            let (w, h, albedo) = render_beacon_seal_rgba(2, 2, false);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::BeaconSeal3 => {
+            let (w, h, albedo) = render_beacon_seal_rgba(3, 3, false);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::VaultSeal0 => {
+            let (w, h, albedo) = render_vault_seal_rgba(0, 0, false);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::VaultSeal1 => {
+            let (w, h, albedo) = render_vault_seal_rgba(1, 1, false);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::VaultSeal2 => {
+            let (w, h, albedo) = render_vault_seal_rgba(2, 2, false);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
+        TexId::VaultSeal3 => {
+            let (w, h, albedo) = render_vault_seal_rgba(3, 3, false);
+            TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
+        }
     }
 }

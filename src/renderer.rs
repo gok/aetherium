@@ -39,6 +39,7 @@ pub struct ObjectUniform {
 struct PostParams {
     dir_texel: [f32; 4],  // xy = dir * texel, z = tight_bloom, w = exposure
     sun_screen: [f32; 4], // xy = sun screen UV, z = sun_facing, w = wide_bloom
+    extra: [f32; 4],      // x = time
 }
 
 #[repr(C)]
@@ -174,6 +175,14 @@ impl DrawCmd {
         self
     }
 
+    pub fn vent_shaft(mut self, half_width: f32, phase: f32) -> Self {
+        self.flags = 7.0;
+        self.uv_scale = half_width;
+        self.metallic = phase;
+        self.cast_shadow = false;
+        self
+    }
+
     pub fn steam(
         pos: Vec3,
         width: f32,
@@ -226,6 +235,16 @@ struct PostTargets {
     wide_size: (u32, u32),
     msaa_color_view: Option<wgpu::TextureView>,
     hdr_view: wgpu::TextureView,
+    #[cfg(target_os = "macos")]
+    mfx_in_tex: Option<wgpu::Texture>,
+    #[cfg(target_os = "macos")]
+    mfx_in_srgb_view: Option<wgpu::TextureView>,
+    #[cfg(target_os = "macos")]
+    mfx_out_tex: Option<wgpu::Texture>,
+    #[cfg(target_os = "macos")]
+    bg_mfx_blit: Option<wgpu::BindGroup>,
+    #[cfg(target_os = "macos")]
+    metalfx: Option<crate::metalfx::MetalFxSpatial>,
     depth_view: wgpu::TextureView,
     cam_depth_view: wgpu::TextureView,
     steam_view: wgpu::TextureView,
@@ -256,6 +275,7 @@ pub struct Renderer {
     pub adapter_name: String,
     pub hdr_format: wgpu::TextureFormat,
     pub msaa_samples: u32,
+    pub metalfx_enabled: bool,
 
     shadow_pipeline: wgpu::RenderPipeline,
     cam_depth_pipeline: wgpu::RenderPipeline,
@@ -271,6 +291,8 @@ pub struct Renderer {
     bright_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
+    #[cfg(target_os = "macos")]
+    mfx_blit_pipeline: wgpu::RenderPipeline,
 
     frame_buf: wgpu::Buffer,
     frame_only_bg: wgpu::BindGroup,
@@ -374,11 +396,13 @@ fn upload_mesh(device: &wgpu::Device, data: &MeshData) -> GpuMesh {
 
 fn create_post_targets(
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
     ssao_bgl: &wgpu::BindGroupLayout,
     ssao_blur_bgl: &wgpu::BindGroupLayout,
     post_bgl: &wgpu::BindGroupLayout,
     post_sampler: &wgpu::Sampler,
     hdr_format: wgpu::TextureFormat,
+    surface_format: wgpu::TextureFormat,
     msaa_samples: u32,
     ssao_buf: &wgpu::Buffer,
     ssao_blur_h_buf: &wgpu::Buffer,
@@ -391,15 +415,60 @@ fn create_post_targets(
     buf_comp: &wgpu::Buffer,
     width: u32,
     height: u32,
+    metalfx_enabled: bool,
 ) -> PostTargets {
     let dw = width.max(1);
     let dh = height.max(1);
-    let max_d = dw.max(dh);
-    let (w, h) = if max_d > 1920 {
-        let s = 1920.0 / max_d as f32;
-        (((dw as f32 * s).round() as u32).max(1), ((dh as f32 * s).round() as u32).max(1))
+
+    #[cfg(target_os = "macos")]
+    let mut metalfx: Option<crate::metalfx::MetalFxSpatial> = None;
+    #[cfg(target_os = "macos")]
+    let (mfx_linear_fmt, mfx_mtl_fmt) = if surface_format == wgpu::TextureFormat::Bgra8UnormSrgb {
+        (wgpu::TextureFormat::Bgra8Unorm, 80usize)
     } else {
-        (dw, dh)
+        (wgpu::TextureFormat::Rgba8Unorm, 70usize)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let _ = surface_format;
+    let (w, h) = {
+        #[cfg(target_os = "macos")]
+        {
+            if metalfx_enabled && dw >= 800 && dh >= 480 {
+                let rw = ((dw as f32 * 0.67) as u32 / 8 * 8).clamp(64, dw - 8);
+                let rh = ((dh as f32 * 0.67) as u32 / 8 * 8).clamp(64, dh - 8);
+                if let Some(scaler) = crate::metalfx::MetalFxSpatial::new(device, rw, rh, dw, dh, mfx_mtl_fmt) {
+                    metalfx = Some(scaler);
+                    (rw, rh)
+                } else {
+                    let max_d = dw.max(dh);
+                    if max_d > 1920 {
+                        let s = 1920.0 / max_d as f32;
+                        (((dw as f32 * s).round() as u32).max(1), ((dh as f32 * s).round() as u32).max(1))
+                    } else {
+                        (dw, dh)
+                    }
+                }
+            } else {
+                let max_d = dw.max(dh);
+                if max_d > 1920 {
+                    let s = 1920.0 / max_d as f32;
+                    (((dw as f32 * s).round() as u32).max(1), ((dh as f32 * s).round() as u32).max(1))
+                } else {
+                    (dw, dh)
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = metalfx_enabled;
+            let max_d = dw.max(dh);
+            if max_d > 1920 {
+                let s = 1920.0 / max_d as f32;
+                (((dw as f32 * s).round() as u32).max(1), ((dh as f32 * s).round() as u32).max(1))
+            } else {
+                (dw, dh)
+            }
+        }
     };
     let bw = (w / 2).max(1);
     let bh = (h / 2).max(1);
@@ -433,6 +502,70 @@ fn create_post_targets(
         view_formats: &[],
     });
     let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    #[cfg(target_os = "macos")]
+    let (mfx_in_tex, mfx_in_srgb_view, mfx_out_tex, mfx_out_view) = if let Some(ref scaler) = metalfx {
+        let in_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("metalfx-in"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: mfx_linear_fmt,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[surface_format],
+        });
+        let in_srgb = in_tex.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(surface_format),
+            ..Default::default()
+        });
+        let needs_storage = (scaler.required_usages().1 & 2) != 0;
+        let out_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | if needs_storage {
+                wgpu::TextureUsages::STORAGE_BINDING
+            } else {
+                wgpu::TextureUsages::empty()
+            };
+        let out_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("metalfx-out"),
+            size: wgpu::Extent3d { width: dw, height: dh, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: mfx_linear_fmt,
+            usage: out_usage,
+            view_formats: &[],
+        });
+        let out_view = out_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        // Mark mfx_out_tex initialized in wgpu-core's TextureInitTracker so it won't zero-clear
+        // MetalFX's raw MTLTexture output when enc2 first samples it.
+        let mut init_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("metalfx-out-init"),
+        });
+        {
+            let _pass = init_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("metalfx-out-clear"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &out_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+        }
+        queue.submit(Some(init_enc.finish()));
+        (Some(in_tex), Some(in_srgb), Some(out_tex), Some(out_view))
+    } else {
+        (None, None, None, None)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let _ = queue;
 
     let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("scene-depth"),
@@ -524,6 +657,10 @@ fn create_post_targets(
     let bg_wide_v = mk_bg("post-bg-wide-v", &bloom_c_view, &hdr_view, &bloom_b_view, &ssao_a_view, buf_wide_v);
     let bg_wide_h2 = mk_bg("post-bg-wide-h2", &bloom_d_view, &hdr_view, &bloom_b_view, &ssao_a_view, buf_wide_h);
     let bg_composite = mk_bg("post-bg-composite", &hdr_view, &bloom_a_view, &bloom_c_view, &ssao_a_view, buf_comp);
+    #[cfg(target_os = "macos")]
+    let bg_mfx_blit = mfx_out_view.as_ref().map(|v| {
+        mk_bg("post-bg-mfx-blit", v, &bloom_a_view, &bloom_c_view, &ssao_a_view, buf_comp)
+    });
 
     PostTargets {
         display_size: (dw, dh),
@@ -532,6 +669,16 @@ fn create_post_targets(
         wide_size: (qw, qh),
         msaa_color_view,
         hdr_view,
+        #[cfg(target_os = "macos")]
+        mfx_in_tex,
+        #[cfg(target_os = "macos")]
+        mfx_in_srgb_view,
+        #[cfg(target_os = "macos")]
+        mfx_out_tex,
+        #[cfg(target_os = "macos")]
+        bg_mfx_blit,
+        #[cfg(target_os = "macos")]
+        metalfx,
         depth_view,
         cam_depth_view,
         steam_view,
@@ -965,6 +1112,7 @@ impl Renderer {
                 contents: bytemuck::bytes_of(&PostParams {
                     dir_texel: [0.0, 0.0, 0.28, 1.04],
                     sun_screen: [0.5, 0.5, 0.0, 0.34],
+                    extra: [0.0; 4],
                 }),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             })
@@ -1428,6 +1576,8 @@ impl Renderer {
         let bright_pipeline = make_post_pipe("post-bright", "fs_bright", hdr_format);
         let blur_pipeline = make_post_pipe("post-blur", "fs_blur", hdr_format);
         let composite_pipeline = make_post_pipe("post-composite", "fs_composite", surface_format);
+        #[cfg(target_os = "macos")]
+        let mfx_blit_pipeline = make_post_pipe("post-mfx-blit", "fs_mfx_blit", surface_format);
 
         let meshes = build_all_meshes(&device);
 
@@ -1486,12 +1636,13 @@ impl Renderer {
             textures.push(GpuTexture { texture, bind_group });
         }
 
+        let metalfx_enabled = cfg!(target_os = "macos");
         let targets = create_post_targets(
-            &device, &ssao_bgl, &ssao_blur_bgl, &post_bgl, &post_sampler, hdr_format, msaa_samples,
+            &device, &queue, &ssao_bgl, &ssao_blur_bgl, &post_bgl, &post_sampler, hdr_format, surface_format, msaa_samples,
             &ssao_buf, &ssao_blur_h_buf, &ssao_blur_v_buf,
             &post_buf_bright, &post_buf_blur_h, &post_buf_blur_v,
             &post_buf_wide_h, &post_buf_wide_v, &post_buf_comp,
-            width, height,
+            width, height, metalfx_enabled,
         );
 
         Self {
@@ -1502,6 +1653,7 @@ impl Renderer {
             adapter_name,
             hdr_format,
             msaa_samples,
+            metalfx_enabled,
             shadow_pipeline,
             cam_depth_pipeline,
             ssao_pipeline,
@@ -1516,6 +1668,8 @@ impl Renderer {
             bright_pipeline,
             blur_pipeline,
             composite_pipeline,
+            #[cfg(target_os = "macos")]
+            mfx_blit_pipeline,
             frame_buf,
             frame_only_bg,
             world_frame_bg,
@@ -1556,11 +1710,13 @@ impl Renderer {
         if self.targets.display_size != (w, h) {
             self.targets = create_post_targets(
                 &self.device,
+                &self.queue,
                 &self.ssao_bgl,
                 &self.ssao_blur_bgl,
                 &self.post_bgl,
                 &self.post_sampler,
                 self.hdr_format,
+                self.surface_format,
                 self.msaa_samples,
                 &self.ssao_buf,
                 &self.ssao_blur_h_buf,
@@ -1573,7 +1729,73 @@ impl Renderer {
                 &self.post_buf_comp,
                 w,
                 h,
+                self.metalfx_enabled,
             );
+        }
+    }
+
+    pub fn set_metalfx_enabled(&mut self, enabled: bool) {
+        let target_enabled = cfg!(target_os = "macos") && enabled;
+        if self.metalfx_enabled == target_enabled {
+            return;
+        }
+        self.metalfx_enabled = target_enabled;
+        let (dw, dh) = self.targets.display_size;
+        self.targets = create_post_targets(
+            &self.device,
+            &self.queue,
+            &self.ssao_bgl,
+            &self.ssao_blur_bgl,
+            &self.post_bgl,
+            &self.post_sampler,
+            self.hdr_format,
+            self.surface_format,
+            self.msaa_samples,
+            &self.ssao_buf,
+            &self.ssao_blur_h_buf,
+            &self.ssao_blur_v_buf,
+            &self.post_buf_bright,
+            &self.post_buf_blur_h,
+            &self.post_buf_blur_v,
+            &self.post_buf_wide_h,
+            &self.post_buf_wide_v,
+            &self.post_buf_comp,
+            dw,
+            dh,
+            self.metalfx_enabled,
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn metalfx_required_usages(&self) -> Option<(usize, usize)> {
+        self.targets.metalfx.as_ref().map(|m| m.required_usages())
+    }
+
+    pub fn metalfx_active(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.targets.metalfx.is_some()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    pub fn metalfx_status_label(&self) -> String {
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(mfx) = &self.targets.metalfx {
+                return format!("MetalFX Spatial ({}x{} -> {}x{})", mfx.in_w, mfx.in_h, mfx.out_w, mfx.out_h);
+            }
+            if self.metalfx_enabled {
+                return "MetalFX Standby (window too small)".into();
+            }
+            "Off (Native)".into()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            String::new()
         }
     }
 
@@ -1603,6 +1825,94 @@ impl Renderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
+        frame: &FrameUniform,
+        draws: &[DrawCmd],
+    ) {
+        self.encode_pre_composite(encoder, frame, draws);
+        self.encode_composite(encoder, target_view);
+    }
+
+    pub fn render_scene(
+        &mut self,
+        target_view: &wgpu::TextureView,
+        frame: &FrameUniform,
+        draws: &[DrawCmd],
+    ) {
+        #[cfg(target_os = "macos")]
+        if self.targets.metalfx.is_some()
+            && self.targets.mfx_in_srgb_view.is_some()
+            && self.targets.mfx_in_tex.is_some()
+            && self.targets.mfx_out_tex.is_some()
+            && self.targets.bg_mfx_blit.is_some()
+        {
+            let mut enc1 = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("scene-pre-metalfx"),
+            });
+            self.encode_pre_composite(&mut enc1, frame, draws);
+            if let Some(in_srgb) = &self.targets.mfx_in_srgb_view {
+                self.encode_composite(&mut enc1, in_srgb);
+            }
+            let sub_idx = self.queue.submit(Some(enc1.finish()));
+            self.device.poll(wgpu::Maintain::WaitForSubmissionIndex(sub_idx));
+
+            if let (Some(scaler), Some(src), Some(dst)) = (
+                &self.targets.metalfx,
+                &self.targets.mfx_in_tex,
+                &self.targets.mfx_out_tex,
+            ) {
+                scaler.upscale(src, dst);
+            }
+
+            let mut enc2 = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("scene-post-metalfx"),
+            });
+            if let Some(bg_blit) = &self.targets.bg_mfx_blit {
+                let mut p = enc2.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("metalfx-blit"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                p.set_pipeline(&self.mfx_blit_pipeline);
+                p.set_bind_group(0, bg_blit, &[]);
+                p.draw(0..3, 0..1);
+            }
+            self.queue.submit(Some(enc2.finish()));
+            return;
+        }
+
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("scene-encoder"),
+        });
+        self.encode_scene(&mut encoder, target_view, frame, draws);
+        self.queue.submit(Some(encoder.finish()));
+    }
+
+    fn encode_composite(&self, encoder: &mut wgpu::CommandEncoder, target_view: &wgpu::TextureView) {
+        let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("post-composite"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        p.set_pipeline(&self.composite_pipeline);
+        p.set_bind_group(0, &self.targets.bg_composite, &[]);
+        p.draw(0..3, 0..1);
+    }
+
+    fn encode_pre_composite(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
         frame: &FrameUniform,
         draws: &[DrawCmd],
     ) {
@@ -1642,13 +1952,15 @@ impl Renderer {
             (0.5, 0.5, 0.0)
         };
 
-        let blur_h = PostParams { dir_texel: [1.5 / bw as f32, 0.0, 0.0, 1.0], sun_screen: [0.0; 4] };
-        let blur_v = PostParams { dir_texel: [0.0, 1.5 / bh as f32, 0.0, 1.0], sun_screen: [0.0; 4] };
-        let wide_h = PostParams { dir_texel: [2.2 / qw as f32, 0.0, 0.0, 1.0], sun_screen: [0.0; 4] };
-        let wide_v = PostParams { dir_texel: [0.0, 2.2 / qh as f32, 0.0, 1.0], sun_screen: [0.0; 4] };
+        let blur_h = PostParams { dir_texel: [1.5 / bw as f32, 0.0, 0.0, 1.0], sun_screen: [0.0; 4], extra: [0.0; 4] };
+        let blur_v = PostParams { dir_texel: [0.0, 1.5 / bh as f32, 0.0, 1.0], sun_screen: [0.0; 4], extra: [0.0; 4] };
+        let wide_h = PostParams { dir_texel: [2.2 / qw as f32, 0.0, 0.0, 1.0], sun_screen: [0.0; 4], extra: [0.0; 4] };
+        let wide_v = PostParams { dir_texel: [0.0, 2.2 / qh as f32, 0.0, 1.0], sun_screen: [0.0; 4], extra: [0.0; 4] };
+        let mfx_flag = if self.metalfx_active() { 1.0 } else { 0.0 };
         let comp = PostParams {
             dir_texel: [1.0 / sw.max(1) as f32, 1.0 / sh.max(1) as f32, 0.28, 1.04],
             sun_screen: [su, sv, sf, 0.36],
+            extra: [frame.params[0], mfx_flag, 0.0, 0.0],
         };
         self.queue.write_buffer(&self.post_buf_blur_h, 0, bytemuck::bytes_of(&blur_h));
         self.queue.write_buffer(&self.post_buf_blur_v, 0, bytemuck::bytes_of(&blur_v));
@@ -1978,7 +2290,5 @@ impl Renderer {
         run_fs(encoder, "bloom-wide-h1", &self.blur_pipeline, &self.targets.bg_wide_h1, &self.targets.bloom_c_view);
         run_fs(encoder, "bloom-wide-v", &self.blur_pipeline, &self.targets.bg_wide_v, &self.targets.bloom_d_view);
         run_fs(encoder, "bloom-wide-h2", &self.blur_pipeline, &self.targets.bg_wide_h2, &self.targets.bloom_c_view);
-        // --- Stage 5: Filmic ACES Composite + God-Rays + Vignette -> Swapchain ---
-        run_fs(encoder, "post-composite", &self.composite_pipeline, &self.targets.bg_composite, target_view);
     }
 }

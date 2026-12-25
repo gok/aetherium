@@ -9,6 +9,7 @@ pub enum ActiveModal {
     None,
     Journal { tab: JournalTab },
     Spyglass,
+    Telegraph,
     Help,
     Victory,
 }
@@ -24,6 +25,12 @@ pub enum InteractAction {
     RotateAstrolabe(usize),
     AlignAstrolabe,
     OpenSpyglass,
+    InspectTelegraph,
+    CycleChronoHour,
+    CycleChronoQuarter,
+    CycleChronoTide,
+    TestChronometer,
+    CycleVaultSeal(usize),
     PullMasterIgnition,
     ActivateLinkingEngine,
 }
@@ -64,13 +71,27 @@ pub const COMPASS_POETIC: [(&str, &str); 8] = [
 ];
 pub const ASTROLABE_NAMES: [&str; 3] = ["Outer Solar Ring", "Middle Lunar Ring", "Inner Aether Ring"];
 
+pub const CHRONO_QUARTERS: [&str; 4] = ["00", "15", "30", "45"];
+pub const CHRONO_TIDES: [(&str, &str); 4] = [
+    ("NEW", "the New Moon's dark ebb tide"),
+    ("WAX", "the Waxing Crescent's rising flood tide"),
+    ("FULL", "the Full Moon's bright spring tide"),
+    ("WANE", "the Waning Moon's quiet neap tide"),
+];
+pub const CONDUIT_SYMBOLS: [(&str, &str, [f32; 3]); 4] = [
+    ("STEAM", "Boiler Foundry", [1.0, 0.72, 0.30]),
+    ("HARMONIC", "Conservatory", [0.23, 0.88, 0.64]),
+    ("CELESTIAL", "Observatory", [0.36, 0.70, 1.0]),
+    ("CHRONO", "Chronometer", [0.76, 0.48, 1.0]),
+];
+
 pub struct JournalPageMeta {
     pub numeral: &'static str,
     pub title: &'static str,
     pub location: &'static str,
 }
 
-pub const JOURNAL_PAGES: [JournalPageMeta; 4] = [
+pub const JOURNAL_PAGES: [JournalPageMeta; 5] = [
     JournalPageMeta {
         numeral: "I",
         title: "A Letter to the Latecomer",
@@ -90,6 +111,11 @@ pub const JOURNAL_PAGES: [JournalPageMeta; 4] = [
         numeral: "IV",
         title: "Vance's Last Vigil",
         location: "Artificer's Lookout — NE Terrace",
+    },
+    JournalPageMeta {
+        numeral: "V",
+        title: "The Silent Chronometer",
+        location: "Celestial Observatory — NW Plateau",
     },
 ];
 
@@ -263,6 +289,28 @@ fn generate_astrolabe_puzzle(rng: &mut Rng) -> ([usize; 3], [usize; 3]) {
     (target, start)
 }
 
+fn generate_chrono_puzzle(rng: &mut Rng) -> ((usize, usize, usize), (usize, usize, usize)) {
+    let th = 1 + rng.range(12);
+    let tq = rng.range(4);
+    let tt = rng.range(4);
+    let sh = ((th - 1 + 3 + rng.range(7)) % 12) + 1;
+    let sq = (tq + 1 + rng.range(3)) % 4;
+    let st = (tt + 1 + rng.range(3)) % 4;
+    ((th, tq, tt), (sh, sq, st))
+}
+
+fn generate_vault_puzzle(rng: &mut Rng) -> ([usize; 4], [usize; 4]) {
+    let mut target = [0usize, 1, 2, 3];
+    rng.shuffle(&mut target);
+    let mut start = target;
+    while start == target {
+        for (i, s) in start.iter_mut().enumerate() {
+            *s = (target[i] + 1 + rng.range(3)) % 4;
+        }
+    }
+    (target, start)
+}
+
 #[derive(Debug, Clone)]
 pub struct PendingMelody {
     pub timer: f32,
@@ -284,15 +332,25 @@ pub struct GameState {
     pub foundry_valve_deltas: [[i32; 3]; 4],
     pub organ_target: [usize; 4],
     pub astrolabe_targets: [usize; 3],
+    pub chrono_target_hour: usize,
+    pub chrono_target_quarter: usize,
+    pub chrono_target_tide: usize,
+    pub chrono_hour: usize,
+    pub chrono_quarter: usize,
+    pub chrono_tide: usize,
+    pub vault_target: [usize; 4],
+    pub vault_seals: [usize; 4],
     pub foundry_solved: bool,
     pub conservatory_solved: bool,
     pub observatory_solved: bool,
+    pub chrono_solved: bool,
+    pub vault_unlocked: bool,
     pub bridge_lowered: bool,
     pub bridge_angle: f32,
     pub awakened: bool,
     pub awakened_timer: f32,
     pub victory_shown: bool,
-    pub collected_pages: [bool; 4],
+    pub collected_pages: [bool; 5],
     pub foundry_valves: [bool; 4],
     pub organ_stops: [usize; 4],
     pub organ_pulse: [f32; 4],
@@ -303,10 +361,14 @@ pub struct GameState {
     pub muted: bool,
     pub backend_name: String,
     pub adapter_name: String,
+    pub metalfx_label: String,
     pub dirty_gauges: bool,
     pub dirty_valves: bool,
     pub dirty_pipes: [bool; 4],
     pub dirty_astrolabe: bool,
+    pub dirty_chrono: bool,
+    pub dirty_beacons: bool,
+    pub dirty_vault: [bool; 4],
 }
 
 impl Default for GameState {
@@ -321,6 +383,9 @@ impl GameState {
         let (foundry_target, foundry_valve_deltas) = generate_foundry_puzzle(&mut rng);
         let (organ_target, organ_stops) = generate_organ_puzzle(&mut rng);
         let (astrolabe_targets, astrolabe_steps) = generate_astrolabe_puzzle(&mut rng);
+        let ((chrono_target_hour, chrono_target_quarter, chrono_target_tide), (chrono_hour, chrono_quarter, chrono_tide)) =
+            generate_chrono_puzzle(&mut rng);
+        let (vault_target, vault_seals) = generate_vault_puzzle(&mut rng);
         Self {
             started: false,
             modal: ActiveModal::None,
@@ -331,15 +396,25 @@ impl GameState {
             foundry_valve_deltas,
             organ_target,
             astrolabe_targets,
+            chrono_target_hour,
+            chrono_target_quarter,
+            chrono_target_tide,
+            chrono_hour,
+            chrono_quarter,
+            chrono_tide,
+            vault_target,
+            vault_seals,
             foundry_solved: false,
             conservatory_solved: false,
             observatory_solved: false,
+            chrono_solved: false,
+            vault_unlocked: false,
             bridge_lowered: false,
             bridge_angle: 1.32,
             awakened: false,
             awakened_timer: 0.0,
             victory_shown: false,
-            collected_pages: [false; 4],
+            collected_pages: [false; 5],
             foundry_valves: [false; 4],
             organ_stops,
             organ_pulse: [0.0; 4],
@@ -350,10 +425,14 @@ impl GameState {
             muted: false,
             backend_name: String::new(),
             adapter_name: String::new(),
+            metalfx_label: String::new(),
             dirty_gauges: true,
             dirty_valves: true,
             dirty_pipes: [true; 4],
             dirty_astrolabe: true,
+            dirty_chrono: true,
+            dirty_beacons: true,
+            dirty_vault: [true; 4],
         }
     }
 
@@ -375,8 +454,8 @@ impl GameState {
         match idx {
             0 => vec![
                 "If you have crossed the harbor mist to find this pier silent, know that I left Aetherium by choice — three years ago this very dusk, when the heavens paused above the North Sanctum and the Linking Engine breathed awake.".into(),
-                "My work holds the Clockwork Isle suspended at the edge of evening, waiting for hands steadier than mine. Before I stepped through the golden glass, I sealed the drawbridge and scattered my workshop notes across neighboring pavilions so no careless stranger could force the conduits awake.".into(),
-                "Listen in Central Plaza for my Brass Phonograph, search the Conservatory for word of the Foundry, inspect the Foundry for Clara's cadence, and climb the Lookout above the mist for the stars' true bearing.".into(),
+                "My work holds the Clockwork Isle suspended at the edge of evening, waiting for hands steadier than mine. Before I stepped through the golden glass, I sealed the drawbridge and scattered my notes across every pavilion so no careless stranger could force the four conduits awake.".into(),
+                "Check the Harbor Semaphore on this pier and the Brass Phonograph in Central Plaza. Search the Conservatory for word of the Foundry, inspect the Foundry for Clara's cadence, climb the Lookout for the stars' true bearing, and read my final leaf inside the Observatory.".into(),
                 "— Aldous Vance, Master Artificer".into(),
             ],
             1 => vec![
@@ -405,6 +484,14 @@ impl GameState {
                 ),
                 "Pull the lever to catch the falling starlight — and when the North Chasm chains descend, cross swiftly. The dusk will not wait forever.".into(),
             ],
+            4 => vec![
+                "The Grand Chronometer in Central Plaza keeps more than hours: its brass escapement locks the fourth violet conduit to the rhythm of the harbor watch and the moon's pull upon the bay.".into(),
+                format!(
+                    "Set its dial to match {}, and pair it with the exact watch hour and quarter-hour tapped out by the Harbor Semaphore Telegraph down on the Arrival Pier.",
+                    CHRONO_TIDES[self.chrono_target_tide].1
+                ),
+                "Once all four conduits blaze around the Grand Orrery, pause before crossing the North Chasm: each awakened beacon reveals a glowing Roman numeral (I through IV) ordering the four Chrono-Vault seals that guard the Linking Engine.".into(),
+            ],
             _ => Vec::new(),
         }
     }
@@ -412,6 +499,7 @@ impl GameState {
     pub fn reset(&mut self) {
         let backend = self.backend_name.clone();
         let adapter = self.adapter_name.clone();
+        let mfx = self.metalfx_label.clone();
         let muted = self.muted;
         let next_seed = runtime_entropy_seed()
             .wrapping_add(self.puzzle_seed.rotate_left(17) ^ 0x9E37_79B9_7F4A_7C15);
@@ -419,6 +507,7 @@ impl GameState {
         self.started = true;
         self.backend_name = backend;
         self.adapter_name = adapter;
+        self.metalfx_label = mfx;
         self.muted = muted;
     }
 
@@ -430,6 +519,24 @@ impl GameState {
         usize::from(self.foundry_solved)
             + usize::from(self.conservatory_solved)
             + usize::from(self.observatory_solved)
+            + usize::from(self.chrono_solved)
+    }
+
+    pub fn is_chrono_aligned(&self) -> bool {
+        self.chrono_hour == self.chrono_target_hour
+            && self.chrono_quarter == self.chrono_target_quarter
+            && self.chrono_tide == self.chrono_target_tide
+    }
+
+    pub fn is_vault_aligned(&self) -> bool {
+        self.vault_seals == self.vault_target
+    }
+
+    pub fn beacon_seal_order(&self, conduit_id: usize) -> usize {
+        self.vault_target
+            .iter()
+            .position(|&c| c == conduit_id)
+            .unwrap_or(0)
     }
 
     pub fn pages_found_count(&self) -> usize {
@@ -471,6 +578,9 @@ impl GameState {
         }
         if !self.observatory_solved {
             missing.push("Observatory");
+        }
+        if !self.chrono_solved {
+            missing.push("Grand Chronometer");
         }
         if !missing.is_empty() {
             return Err(format!("The drawbridge chains refuse to stir — still dormant: {}.", missing.join(", ")));

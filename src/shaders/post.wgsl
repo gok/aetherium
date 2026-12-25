@@ -1,6 +1,7 @@
 struct PostParams {
     dir_texel: vec4<f32>,  // xy = blur direction * texel_size, z = tight_bloom, w = exposure
     sun_screen: vec4<f32>, // xy = sun screen UV, z = sun_facing (0..1), w = wide_bloom
+    extra: vec4<f32>,      // x = time, y = metalfx_active (0 or 1)
 };
 
 @group(0) @binding(0) var t_src: texture_2d<f32>;
@@ -51,6 +52,18 @@ fn fs_blur(in: VsOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_steam_blit(in: VsOut) -> @location(0) vec4<f32> {
     return textureSample(t_src, s_src, in.uv);
+}
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+@fragment
+fn fs_mfx_blit(in: VsOut) -> @location(0) vec4<f32> {
+    let s = textureSample(t_src, s_src, in.uv);
+    return vec4<f32>(srgb_to_linear(clamp(s.rgb, vec3<f32>(0.0), vec3<f32>(1.0))), s.a);
 }
 
 fn pluma(c: vec3<f32>) -> f32 {
@@ -108,7 +121,7 @@ fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     let vc = in.uv - vec2<f32>(0.5);
-    // Fast perceptual HDR-safe FXAA + ultra-subtle peripheral chromatic dispersion
+    // Run FXAA at internal resolution so MetalFX Spatial Scaling receives clean, alias-free edges
     let texel = params.dir_texel.xy;
     var scene = sample_fxaa(in.uv, texel);
     let ca_r2 = max(dot(vc, vc) - 0.09, 0.0);
@@ -166,12 +179,17 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     let warm_hi = vec3<f32>(1.04, 1.01, 0.95);
     mapped *= mix(cool_sh, warm_hi, smoothstep(0.18, 0.82, lum));
 
-    // Gentle warm Victorian vignette + subtle luminance-modulated organic film grain
+    // Gentle warm Victorian vignette + subtle S-curve micro-contrast + animated film grain
     let vig = 1.0 - smoothstep(0.38, 0.86, length(vc)) * 0.30;
     mapped *= vig;
-    let grain_n = fract(sin(dot(in.clip_pos.xy, vec2<f32>(12.9898, 78.233))) * 43758.5453) - 0.5;
-    let grain_w = (1.0 - smoothstep(0.05, 0.92, lum) * 0.65) * 0.0085;
-    mapped += vec3<f32>(grain_n * grain_w);
+    let s_curve = mapped * mapped * (3.0 - 2.0 * mapped);
+    mapped = mix(mapped, s_curve, 0.14);
+    if (params.extra.y < 0.5) {
+        let gt = fract(params.extra.x * 37.0);
+        let grain_n = fract(sin(dot(in.clip_pos.xy + vec2<f32>(gt * 173.3, gt * 97.1), vec2<f32>(12.9898, 78.233))) * 43758.5453) - 0.5;
+        let grain_w = (1.0 - smoothstep(0.05, 0.92, lum) * 0.65) * 0.0085;
+        mapped += vec3<f32>(grain_n * grain_w);
+    }
 
     return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

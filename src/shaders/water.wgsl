@@ -283,6 +283,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let sss_shore = exp(-water_depth * 0.65) * 0.35;
     water_body += vec3<f32>(0.04, 0.34, 0.36) * (crest_h * (0.35 + sss_dir * 1.55) + sss_shore) * mix(0.28, 1.0, shadow);
 
+    // Shallow turquoise refracted underwater caustics around piers & rocky coves
+    if (water_depth < 2.4) {
+        let cp = p * 1.15;
+        let cw1 = sin(cp.x * 1.7 + t * 1.5) * cos(cp.y * 1.6 - t * 1.25);
+        let cw2 = sin(cp.x * 2.3 - cp.y * 1.9 + t * 1.95);
+        let caust = pow(clamp(0.5 + 0.5 * (cw1 + cw2) * 0.5, 0.0, 1.0), 3.5);
+        water_body += vec3<f32>(0.12, 0.44, 0.46) * caust * exp(-water_depth * 0.95) * mix(0.32, 1.0, shadow);
+    }
+
     // Accurate Schlick Fresnel (F0 = 0.02) + mirror reflection of the twilight sky, clouds & aurora
     let ndotv = max(dot(n, v), 0.001);
     let fresnel = 0.02 + 0.98 * pow(clamp(1.0 - ndotv, 0.0, 1.0), 5.0);
@@ -318,8 +327,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let ld = to_l / max(d, 0.001);
             let ph = normalize(ld + v);
             let ps = pow(max(dot(n, ph), 0.0), mix(96.0, 32.0, rough * 3.0));
+            let n_stretch = normalize(vec3<f32>(n.x * 1.6, n.y, n.z * 1.6));
+            let pillar = pow(max(dot(n_stretch, ph), 0.0), 18.0) * 0.35;
             let att = pow(clamp(1.0 - d / lrange, 0.0, 1.0), 1.65) * lint;
-            col += frame.pl_col_int[i].rgb * ps * att * 1.15;
+            col += frame.pl_col_int[i].rgb * (ps + pillar) * att * 1.15;
         }
     }
 
