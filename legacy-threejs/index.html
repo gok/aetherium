@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AETHERIUM — The Clockwork Isle</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Brass Vignette Overlay -->
+  <div id="vignette" aria-hidden="true"></div>
+
+  <!-- In-Game Minimal Steampunk HUD -->
+  <div id="hud" class="hidden">
+    <!-- Top Left: Location Banner & Conduit Status -->
+    <div id="hud-top-left">
+      <div id="location-banner">
+        <span class="ornament">✦</span>
+        <span id="location-name">Arrival Pier</span>
+      </div>
+      <div id="conduit-status" title="Conduit Power Status">
+        <div class="conduit-gem" id="gem-foundry" data-label="Foundry">
+          <span class="gem-core amber"></span>
+          <span class="gem-text">Steam</span>
+        </div>
+        <div class="conduit-gem" id="gem-conservatory" data-label="Conservatory">
+          <span class="gem-core emerald"></span>
+          <span class="gem-text">Harmonic</span>
+        </div>
+        <div class="conduit-gem" id="gem-observatory" data-label="Observatory">
+          <span class="gem-core sapphire"></span>
+          <span class="gem-text">Celestial</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Right: Action Buttons -->
+    <div id="hud-top-right">
+      <button id="btn-journal" class="hud-btn" title="Field Journal & Map (J)">
+        <span class="btn-icon">📖</span>
+        <span>Journal <kbd>J</kbd></span>
+        <span id="journal-badge" class="badge hidden">0/4</span>
+      </button>
+      <button id="btn-help" class="hud-btn" title="Controls & Field Hints (H)">
+        <span class="btn-icon">⚙</span>
+        <span>Help <kbd>H</kbd></span>
+      </button>
+      <button id="btn-mute" class="hud-btn" title="Toggle Audio (M)">
+        <span id="mute-icon" class="btn-icon">🔊</span>
+      </button>
+    </div>
+
+    <!-- Center Brass Reticle -->
+    <div id="reticle" aria-hidden="true">
+      <svg viewBox="0 0 40 40" width="32" height="32">
+        <circle cx="20" cy="20" r="10" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.65" />
+        <line x1="20" y1="4" x2="20" y2="11" stroke="currentColor" stroke-width="1.2" />
+        <line x1="20" y1="29" x2="20" y2="36" stroke="currentColor" stroke-width="1.2" />
+        <line x1="4" y1="20" x2="11" y2="20" stroke="currentColor" stroke-width="1.2" />
+        <line x1="29" y1="20" x2="36" y2="20" stroke="currentColor" stroke-width="1.2" />
+        <circle cx="20" cy="20" r="2" fill="currentColor" />
+      </svg>
+    </div>
+
+    <!-- Hover Tooltip -->
+    <div id="interact-tooltip" class="hidden">
+      <div id="tooltip-title">Brass Valve</div>
+      <div id="tooltip-hint"><kbd>Click</kbd> or <kbd>E</kbd> — Toggle</div>
+    </div>
+
+    <!-- Note Indicator Strip (used when phonograph or organ plays) -->
+    <div id="melody-strip" class="hidden">
+      <span class="melody-label">Aetherial Motif:</span>
+      <span class="note-pip" id="note-pip-0">C3</span>
+      <span class="note-pip" id="note-pip-1">G3</span>
+      <span class="note-pip" id="note-pip-2">E3</span>
+      <span class="note-pip" id="note-pip-3">C4</span>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="hidden"></div>
+
+    <!-- Bottom Hint Strip -->
+    <div id="hud-bottom-hint">
+      <span><kbd>WASD</kbd> Move</span>
+      <span><kbd>Mouse</kbd> / <kbd>Drag</kbd> / <kbd>←→</kbd> Look</span>
+      <span><kbd>Click</kbd> / <kbd>E</kbd> Interact</span>
+      <span><kbd>Shift</kbd> Brisk Walk</span>
+      <span><kbd>J</kbd> Journal</span>
+    </div>
+  </div>
+
+  <!-- Title Screen Overlay -->
+  <div id="title-overlay">
+    <div class="title-frame">
+      <div class="title-crest">
+        <svg viewBox="0 0 80 80" width="64" height="64" class="crest-gear">
+          <g fill="none" stroke="#e4b767" stroke-width="2.5">
+            <circle cx="40" cy="40" r="22" />
+            <circle cx="40" cy="40" r="10" />
+            <path d="M40 8 L40 18 M40 62 L40 72 M8 40 L18 40 M62 40 L72 40 M17 17 L24 24 M56 56 L63 63 M63 17 L56 24 M24 56 L17 63" stroke-width="4" stroke-linecap="round" />
+            <circle cx="40" cy="40" r="3" fill="#ffcf70" />
+          </g>
+        </svg>
+      </div>
+      <div class="title-kicker">A Mechanical Exploration</div>
+      <h1 class="title-main">AETHERIUM</h1>
+      <div class="title-sub">The Clockwork Isle</div>
+      <p class="title-desc">
+        Your brass steam-skiff drifts into an abandoned Victorian archipelago suspended in twilight.
+        Restore the island's three ancient conduits — Steam, Harmonic, and Celestial — to lower the
+        North Sanctum bridge and awaken the Aetherium Linking Engine.
+      </p>
+      <div class="title-actions">
+        <button id="btn-start" class="brass-btn primary">Begin Expedition</button>
+      </div>
+      <div class="title-controls-note">
+        First-person exploration · Pointer Lock or Click-and-Drag look · Sound recommended
+      </div>
+    </div>
+  </div>
+
+  <!-- Field Journal & Live Map Modal (J) -->
+  <div id="journal-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Field Journal">
+    <div class="modal-backdrop" data-close="journal-modal"></div>
+    <div class="journal-book">
+      <div class="journal-header">
+        <h2>Artificer's Field Journal</h2>
+        <button class="close-btn" data-close="journal-modal" aria-label="Close Journal">✕</button>
+      </div>
+      <div class="journal-tabs">
+        <button class="journal-tab active" data-tab="map">Island Map</button>
+        <button class="journal-tab" data-tab="page-0">Page I</button>
+        <button class="journal-tab" data-tab="page-1">Page II</button>
+        <button class="journal-tab" data-tab="page-2">Page III</button>
+        <button class="journal-tab" data-tab="page-3">Page IV</button>
+      </div>
+      <div class="journal-body">
+        <div id="journal-tab-map" class="journal-panel active">
+          <div class="map-wrap">
+            <div id="island-map-container"></div>
+            <div class="map-legend">
+              <h3>Isle Survey</h3>
+              <ul>
+                <li><span class="legend-dot" style="background:#f5a623"></span> <strong>West:</strong> Boiler Foundry</li>
+                <li><span class="legend-dot" style="background:#38d39f"></span> <strong>East:</strong> Resonance Conservatory</li>
+                <li><span class="legend-dot" style="background:#54a0ff"></span> <strong>NW:</strong> Celestial Observatory</li>
+                <li><span class="legend-dot" style="background:#d9c08c"></span> <strong>NE:</strong> Artificer's Lookout</li>
+                <li><span class="legend-dot" style="background:#ffe28a"></span> <strong>North:</strong> Chrono-Vault Sanctum</li>
+              </ul>
+              <div id="map-progress-summary"></div>
+            </div>
+          </div>
+        </div>
+        <div id="journal-tab-pages" class="journal-panel"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Brass Spyglass Modal -->
+  <div id="spyglass-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Brass Spyglass">
+    <div class="modal-backdrop" data-close="spyglass-modal"></div>
+    <div class="spyglass-container">
+      <div class="spyglass-lens">
+        <div class="spyglass-sky">
+          <div class="spyglass-starfield"></div>
+          <div class="spyglass-constellation">
+            <div class="sky-glyph glyph-sun">
+              <span class="glyph-icon">☀</span>
+              <span class="glyph-label">SOLAR RING</span>
+              <span class="glyph-bearing">EAST (90°)</span>
+            </div>
+            <div class="sky-glyph glyph-moon">
+              <span class="glyph-icon">☽</span>
+              <span class="glyph-label">LUNAR RING</span>
+              <span class="glyph-bearing">NORTH (0°)</span>
+            </div>
+            <div class="sky-glyph glyph-star">
+              <span class="glyph-icon">✦</span>
+              <span class="glyph-label">AETHER RING</span>
+              <span class="glyph-bearing">SOUTH-WEST (225°)</span>
+            </div>
+          </div>
+          <div class="spyglass-crosshair"></div>
+          <div class="spyglass-caption">Conjunction Observed — Align the Observatory Astrolabe</div>
+        </div>
+      </div>
+      <button class="brass-btn" data-close="spyglass-modal">Step Back from Spyglass</button>
+    </div>
+  </div>
+
+  <!-- Help & Controls Modal (H) -->
+  <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Controls and Field Hints">
+    <div class="modal-backdrop" data-close="help-modal"></div>
+    <div class="parchment-card">
+      <div class="journal-header">
+        <h2>Expedition Guide</h2>
+        <button class="close-btn" data-close="help-modal" aria-label="Close Help">✕</button>
+      </div>
+      <div class="help-content">
+        <div class="help-grid">
+          <div>
+            <h3>Navigation</h3>
+            <ul class="key-list">
+              <li><kbd>W A S D</kbd> Move &amp; Strafe</li>
+              <li><kbd>↑ ↓</kbd> Walk Forward / Back</li>
+              <li><kbd>← →</kbd> Turn Left / Right</li>
+              <li><kbd>Shift</kbd> Brisk Walk</li>
+              <li><kbd>Mouse</kbd> Look (Pointer Lock)</li>
+              <li><kbd>Click + Drag</kbd> Look (Unlocked)</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Interaction</h3>
+            <ul class="key-list">
+              <li><kbd>Click</kbd> or <kbd>E</kbd> Activate Mechanism</li>
+              <li><kbd>J</kbd> Open Field Journal &amp; Live Map</li>
+              <li><kbd>M</kbd> Toggle Audio</li>
+              <li><kbd>H</kbd> Toggle This Guide</li>
+              <li><kbd>Esc</kbd> Release Cursor / Close Panel</li>
+            </ul>
+          </div>
+        </div>
+        <div class="help-hints">
+          <h3>Current Objectives</h3>
+          <div id="help-objectives-list"></div>
+          <details class="hint-spoiler">
+            <summary>Need a gentle nudge? (Expand Field Hints)</summary>
+            <ul>
+              <li><strong>Boiler Foundry (West):</strong> Balance Alpha, Beta, and Gamma gauges to exactly <strong>6</strong>. Try closing Valve II and opening the other three.</li>
+              <li><strong>Resonance Conservatory (East):</strong> Listen to the Brass Phonograph beside the organ, or find Page III. The Aetherial Chord is <code>C3 → G3 → E3 → C4</code>.</li>
+              <li><strong>Celestial Observatory (NW):</strong> Visit the NE Lookout Gazebo to peer through the Brass Spyglass or read Page IV. Set Solar to <strong>E</strong>, Lunar to <strong>N</strong>, Aether to <strong>SW</strong>.</li>
+              <li><strong>Central Plaza:</strong> Once all three conduits glow, pull the Master Ignition Lever on the north edge of the plaza to lower the drawbridge.</li>
+            </ul>
+          </details>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Victory Finale Modal -->
+  <div id="victory-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Aetherium Awakened">
+    <div class="modal-backdrop"></div>
+    <div class="victory-card">
+      <div class="victory-crest">✦</div>
+      <div class="title-kicker">The Conduits Sing in Harmony</div>
+      <h2 class="victory-title">AETHERIUM AWAKENED</h2>
+      <p class="victory-text">
+        As the Linking Engine catches the dawn, golden energy cascades through brass ribs and copper
+        spires across the entire archipelago. The ancient Clockwork Isle breathes once more — and a
+        shimmering doorway to the next Age opens before you.
+      </p>
+      <div class="victory-stats">
+        <div class="stat-box">
+          <div class="stat-label">Expedition Time</div>
+          <div class="stat-value" id="stat-time">00:00</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Conduits Restored</div>
+          <div class="stat-value">3 / 3</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Journal Pages</div>
+          <div class="stat-value" id="stat-pages">0 / 4</div>
+        </div>
+      </div>
+      <div class="victory-actions">
+        <button id="btn-continue" class="brass-btn">Continue Exploring</button>
+        <button id="btn-replay" class="brass-btn primary">Play Again</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,1927 @@
+use glam::{Mat4, Quat, Vec3};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+
+use crate::renderer::{DrawCmd, FrameUniform, MeshId};
+use crate::state::{
+    GameState, InteractAction, COMPASS_LABELS, ORGAN_NOTES, VALVE_SPECS, ASTROLABE_NAMES,
+};
+use crate::textures::TexId;
+use crate::world::{get_terrain_height, Obstacle};
+
+pub struct Interactable {
+    pub action: InteractAction,
+    pub min: Vec3,
+    pub max: Vec3,
+    pub label: String,
+    pub hint: String,
+}
+
+impl Interactable {
+    fn from_center(action: InteractAction, center: Vec3, half: Vec3, label: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            action,
+            min: center - half,
+            max: center + half,
+            label: label.into(),
+            hint: hint.into(),
+        }
+    }
+}
+
+pub struct WorldScene {
+    pub obstacles: Vec<Obstacle>,
+    pub interactables: Vec<Interactable>,
+    pub valve_rot: [f32; 4],
+    pub gauge_angles: [f32; 3],
+    pub pipe_heights: [f32; 4],
+    pub ring_angles: [f32; 3],
+    pub dome_rot: f32,
+}
+
+impl WorldScene {
+    pub fn new() -> Self {
+        let mut s = Self {
+            obstacles: Vec::new(),
+            interactables: Vec::new(),
+            valve_rot: [0.0; 4],
+            gauge_angles: [PI * 0.75; 3],
+            pipe_heights: [
+                ORGAN_NOTES[1].2,
+                ORGAN_NOTES[0].2,
+                ORGAN_NOTES[4].2,
+                ORGAN_NOTES[2].2,
+            ],
+            ring_angles: [-6.0 * FRAC_PI_4, -3.0 * FRAC_PI_4, -1.0 * FRAC_PI_4],
+            dome_rot: 0.0,
+        };
+        s.build_obstacles();
+        s.build_interactables();
+        s
+    }
+
+    fn build_obstacles(&mut self) {
+        let mut add = |x: f32, z: f32, r: f32| self.obstacles.push(Obstacle { x, z, radius: r });
+
+        // Pier bollards
+        for z in [23.0, 27.6, 32.2, 36.8] {
+            add(-3.4, z, 0.35);
+            add(3.4, z, 0.35);
+        }
+        // Central spire + beacons
+        add(0.0, 0.0, 3.15);
+        add(-3.2, 1.5, 0.55);
+        add(3.2, 1.5, 0.55);
+        add(-2.0, -2.8, 0.55);
+        // Master Ignition pedestal + gate towers
+        add(0.0, -12.6, 1.15);
+        add(-3.9, -13.9, 1.0);
+        add(3.9, -13.9, 1.0);
+        // Lecterns
+        add(2.3, 29.0, 0.5);
+        add(-28.4, -1.2, 0.5);
+        add(28.4, 8.9, 0.5);
+        add(21.8, -20.8, 0.5);
+        // Gas streetlamps
+        for &(lx, lz) in &[
+            (-3.1, 34.0), (3.1, 34.0), (-3.1, 25.0), (3.1, 25.0),
+            (-3.4, 13.5), (3.4, 13.5), (-9.5, 5.8), (9.5, 5.8),
+            (-21.0, 0.1), (21.0, 0.1), (-12.8, -8.8), (11.8, -11.8),
+            (-3.8, -12.8), (3.8, -12.8), (-5.5, -34.5), (5.5, -34.5),
+        ] {
+            add(lx, lz, 0.42);
+        }
+        // Foundry walls (East opening kept wide!)
+        for i in 0..14 {
+            let a = (i as f32 / 14.0) * TAU;
+            if a.cos() > 0.72 { continue; }
+            add(-32.0 + a.cos() * 9.0, 4.0 + a.sin() * 9.0, 1.35);
+        }
+        add(-32.0 + 8.6, 4.0 - 2.9, 0.75);
+        add(-32.0 + 8.6, 4.0 + 2.9, 0.75);
+        add(-36.6, 4.0, 2.9);
+        add(-31.65, 1.4, 1.0);
+        add(-31.65, 4.0, 1.0);
+        add(-31.65, 6.6, 1.0);
+        add(-29.6, 9.2, 0.55);
+        // Conservatory pillars/walls (West opening kept wide!)
+        for i in 0..8 {
+            let a = (i as f32 / 8.0) * TAU + PI / 8.0;
+            add(32.0 + a.cos() * 8.8, 4.0 + a.sin() * 8.8, 0.68);
+            let mid_a = a + PI / 8.0;
+            if mid_a.cos() < -0.65 { continue; }
+            add(32.0 + mid_a.cos() * 8.1, 4.0 + mid_a.sin() * 8.1, 1.3);
+        }
+        add(34.2, 1.4, 1.2);
+        add(34.2, 4.0, 1.2);
+        add(34.2, 6.6, 1.2);
+        add(30.4, -0.6, 0.75);
+        add(31.4, 8.6, 0.62);
+        // Observatory walls (SE opening kept wide!)
+        for i in 0..12 {
+            let a = (i as f32 / 12.0) * TAU;
+            let diff = ((a - FRAC_PI_4).sin()).atan2((a - FRAC_PI_4).cos()).abs();
+            if diff < 0.62 { continue; }
+            add(-22.0 + a.cos() * 8.1, -22.0 + a.sin() * 8.1, 1.35);
+        }
+        add(-22.0, -22.0, 1.5);
+        add(-18.8, -18.8, 1.3);
+        // Lookout columns + spyglass
+        for i in 0..6 {
+            let a = (i as f32 / 6.0) * TAU;
+            add(20.0 + a.cos() * 5.2, -20.0 + a.sin() * 5.2, 0.55);
+        }
+        add(18.4, -21.2, 0.65);
+        // Sanctum colonnade
+        for i in 0..8 {
+            let a = (i as f32 / 8.0) * TAU + PI / 8.0;
+            add(a.cos() * 8.2, -42.0 + a.sin() * 8.2, 0.95);
+        }
+        // Kinetic steampunk gizmos & plaza contraptions
+        add(-10.8, 6.2, 1.0);
+        add(10.8, 6.2, 1.0);
+        add(-5.6, -10.8, 0.95);
+        add(5.6, -10.8, 0.95);
+        add(6.8, 8.8, 1.15);
+        add(-33.4, -0.6, 0.75);
+        // Heavy steamworks machinery
+        add(-7.2, 8.6, 1.65);
+        add(-24.8, 9.5, 1.5);
+        add(-3.15, 26.2, 0.55);
+    }
+
+    fn build_interactables(&mut self) {
+        self.interactables.clear();
+        let p_y = |x: f32, z: f32| get_terrain_height(x, z, false);
+
+        // Journal Page I..IV
+        self.interactables.push(Interactable::from_center(
+            InteractAction::CollectPage(0), Vec3::new(2.3, p_y(2.3, 29.0) + 1.0, 29.0),
+            Vec3::new(0.6, 0.9, 0.6), "Journal Page I — Arrival Notes", "Read & collect page",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::CollectPage(1), Vec3::new(-28.4, p_y(-28.4, -1.2) + 1.0, -1.2),
+            Vec3::new(0.6, 0.9, 0.6), "Journal Page II — Six-Bar Equilibrium", "Read & collect page",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::CollectPage(2), Vec3::new(28.4, p_y(28.4, 8.9) + 1.0, 8.9),
+            Vec3::new(0.6, 0.9, 0.6), "Journal Page III — The Aetherial Chord", "Read & collect page",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::CollectPage(3), Vec3::new(21.8, p_y(21.8, -20.8) + 1.0, -20.8),
+            Vec3::new(0.6, 0.9, 0.6), "Journal Page IV — Conjunction", "Read & collect page",
+        ));
+
+        // Foundry 4 valves + reset lever
+        for i in 0..4 {
+            let vz = 4.0 + (i as f32 - 1.5) * 2.05;
+            self.interactables.push(Interactable::from_center(
+                InteractAction::ToggleValve(i), Vec3::new(-30.7, 5.53, vz),
+                Vec3::new(0.6, 0.78, 0.75), VALVE_SPECS[i].0, VALVE_SPECS[i].3,
+            ));
+        }
+        self.interactables.push(Interactable::from_center(
+            InteractAction::ResetValves, Vec3::new(-29.6, 5.2, 9.2),
+            Vec3::new(0.65, 1.0, 0.65), "Steam Vent Reset Lever", "Close all four valves",
+        ));
+
+        // Conservatory 4 pipes + phonograph + lever
+        for i in 0..4 {
+            let pz = 4.0 + (i as f32 - 1.5) * 1.95;
+            self.interactables.push(Interactable::from_center(
+                InteractAction::CycleOrganPipe(i), Vec3::new(33.2, 5.55, pz),
+                Vec3::new(0.75, 1.1, 0.8), format!("Organ Pipe {}", ["I", "II", "III", "IV"][i]), "Cycle note",
+            ));
+        }
+        self.interactables.push(Interactable::from_center(
+            InteractAction::PlayPhonograph, Vec3::new(30.4, 5.25, -0.6),
+            Vec3::new(0.8, 1.2, 0.8), "Antique Brass Phonograph", "Play Aetherial Motif clue",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::TestOrganChord, Vec3::new(31.4, 5.25, 8.6),
+            Vec3::new(0.7, 1.1, 0.7), "Sound the Organ Lever", "Play pipes & test harmony",
+        ));
+
+        // Observatory 3 crank wheels + align lever (console rotated PI/4 at (-18.8, 6.55, -18.8))
+        let console_pos = Vec3::new(-18.8, 6.55, -18.8);
+        let console_rot = Quat::from_rotation_y(FRAC_PI_4);
+        for i in 0..3 {
+            let local = Vec3::new((i as f32 - 1.0) * 1.6, 1.1, 0.68);
+            let wp = console_pos + console_rot * local;
+            self.interactables.push(Interactable::from_center(
+                InteractAction::RotateAstrolabe(i), wp,
+                Vec3::new(0.68, 0.78, 0.68), ASTROLABE_NAMES[i], "Rotate +45 deg clockwise",
+            ));
+        }
+        let lever_wp = console_pos + console_rot * Vec3::new(2.4, 1.35, 0.42);
+        self.interactables.push(Interactable::from_center(
+            InteractAction::AlignAstrolabe, lever_wp,
+            Vec3::new(0.62, 0.9, 0.62), "Align Lenses Lever", "Engage starlight beam",
+        ));
+
+        // Lookout Brass Spyglass
+        self.interactables.push(Interactable::from_center(
+            InteractAction::OpenSpyglass, Vec3::new(18.4, 6.75, -21.2),
+            Vec3::new(0.7, 1.0, 0.7), "Brass Celestial Spyglass", "Observe conjunction",
+        ));
+
+        // Master Ignition Lever
+        self.interactables.push(Interactable::from_center(
+            InteractAction::PullMasterIgnition, Vec3::new(0.0, 5.3, -12.6),
+            Vec3::new(1.3, 1.2, 0.9), "Master Ignition Lever", "Lower drawbridge when 3 conduits glow",
+        ));
+
+        // Linking Engine
+        self.interactables.push(Interactable::from_center(
+            InteractAction::ActivateLinkingEngine, Vec3::new(0.0, 7.2, -42.0),
+            Vec3::new(2.0, 2.4, 2.0), "Aetherium Linking Engine", "Awaken the Clockwork Isle",
+        ));
+    }
+
+    pub fn update_labels(&mut self, state: &GameState) {
+        for item in &mut self.interactables {
+            match item.action {
+                InteractAction::ToggleValve(i) => {
+                    let open = state.foundry_valves[i];
+                    item.label = format!("{} ({})", VALVE_SPECS[i].0, if open { "OPEN" } else { "CLOSED" });
+                    item.hint = format!("{} - Press to {}", VALVE_SPECS[i].3, if open { "close" } else { "open" });
+                }
+                InteractAction::CycleOrganPipe(i) => {
+                    let note = ORGAN_NOTES[state.organ_stops[i]].0;
+                    item.label = format!("Organ Pipe {} ({})", ["I", "II", "III", "IV"][i], note);
+                }
+                InteractAction::RotateAstrolabe(i) => {
+                    let dir = COMPASS_LABELS[state.astrolabe_steps[i] % 8];
+                    item.label = format!("Turn {} ({})", ASTROLABE_NAMES[i], dir);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn step_animations(&mut self, dt: f32, state: &mut GameState) {
+        // Valve wheel smooth rotation
+        for i in 0..4 {
+            let tgt = if state.foundry_valves[i] { PI * 1.5 } else { 0.0 };
+            self.valve_rot[i] += (tgt - self.valve_rot[i]) * (dt * 8.0).min(1.0);
+        }
+        // Gauge needles
+        let p = state.foundry_pressures();
+        for i in 0..3 {
+            let frac = (p[i].clamp(0, 9) as f32) / 9.0;
+            let tgt = PI * 0.75 - frac * PI * 1.5;
+            self.gauge_angles[i] += (tgt - self.gauge_angles[i]) * (dt * 7.0).min(1.0);
+        }
+        // Organ pipe heights & pulse decay
+        for i in 0..4 {
+            let tgt = ORGAN_NOTES[state.organ_stops[i]].2;
+            self.pipe_heights[i] += (tgt - self.pipe_heights[i]) * (dt * 8.0).min(1.0);
+            state.organ_pulse[i] = (state.organ_pulse[i] - dt * 1.8).max(0.0);
+        }
+        // Astrolabe ring angles
+        for i in 0..3 {
+            let tgt = -(state.astrolabe_steps[i] as f32) * FRAC_PI_4;
+            let mut diff = tgt - self.ring_angles[i];
+            while diff > PI { diff -= TAU; }
+            while diff < -PI { diff += TAU; }
+            self.ring_angles[i] += diff * (dt * 7.0).min(1.0);
+        }
+        if state.observatory_solved {
+            self.dome_rot += dt * 0.12;
+        }
+        // Drawbridge descent
+        let target_bridge = if state.bridge_lowered { 0.0 } else { 1.32 };
+        state.bridge_angle += (target_bridge - state.bridge_angle) * (dt * 1.4).min(1.0);
+    }
+
+    pub fn build_frame(
+        &self,
+        state: &GameState,
+        t: f32,
+        view_proj: Mat4,
+        cam_pos: Vec3,
+        hovered: Option<InteractAction>,
+    ) -> (FrameUniform, Vec<DrawCmd>) {
+        let dawn = if state.awakened { 1.0 } else { 0.0 };
+        let sun_dir = Vec3::new(-0.75, 0.42 + dawn * 0.16, -0.35).normalize();
+        let light_target = Vec3::new(0.0, 4.0, -4.0);
+        let light_pos = light_target + sun_dir * 82.0;
+        let light_view = Mat4::look_at_rh(light_pos, light_target, Vec3::Y);
+        let light_proj = Mat4::orthographic_rh(-62.0, 62.0, -62.0, 62.0, 8.0, 175.0);
+        let light_view_proj = light_proj * light_view;
+
+        let mut pl_pos = [[0.0f32; 4]; 20];
+        let mut pl_col = [[0.0f32; 4]; 20];
+        let hearth_flicker = 1.0 + (t * 7.2).sin() * 0.08 + (t * 13.7).cos() * 0.04;
+        let lamp_flicker = 1.0 + (t * 3.1).sin() * 0.03 + (t * 8.3).cos() * 0.015;
+        let arc_burst = if state.conduits_lit_count() == 3 {
+            0.92 + 0.08 * (t * 17.0).sin()
+        } else {
+            let cyc = t - (t / 2.6).floor() * 2.6;
+            let att = (cyc / 0.22).clamp(0.0, 1.0);
+            let dec = 1.0 - ((cyc - 1.75) / 0.30).clamp(0.0, 1.0);
+            let env = att * att * (3.0 - 2.0 * att) * dec * dec * (3.0 - 2.0 * dec);
+            let shimmer = 0.86 + 0.14 * (t * 19.0).sin() * (t * 7.3).cos();
+            0.10 + 0.90 * env * shimmer
+        };
+        let arc_f = ((arc_burst - 0.12) / 0.88).clamp(0.0, 1.0);
+        let lights: [(Vec3, f32, [f32; 3], f32); 20] = [
+            // Pier & Harbor Ascent warm gas lamps
+            (Vec3::new(-3.1, 5.4, 34.0), 14.0, [1.0, 0.72, 0.36], 1.15 * lamp_flicker),
+            (Vec3::new(3.1, 5.4, 34.0), 14.0, [1.0, 0.72, 0.36], 1.15 * lamp_flicker),
+            (Vec3::new(0.0, 6.2, 24.5), 15.0, [1.0, 0.74, 0.40], 1.25),
+            (Vec3::new(-3.4, 7.8, 13.5), 14.0, [1.0, 0.74, 0.40], 1.15),
+            (Vec3::new(3.4, 7.8, 13.5), 14.0, [1.0, 0.74, 0.40], 1.15),
+            // Central Orrery 3 Conduit Beacons
+            (Vec3::new(-3.2, 6.8, 1.5), 15.0, [1.0, 0.72, 0.28], if state.foundry_solved { 2.8 } else { 0.22 }),
+            (Vec3::new(3.2, 6.8, 1.5), 15.0, [0.23, 0.90, 0.64], if state.conservatory_solved { 2.8 } else { 0.22 }),
+            (Vec3::new(-2.0, 6.8, -2.8), 15.0, [0.36, 0.72, 1.0], if state.observatory_solved { 2.8 } else { 0.22 }),
+            // Overhead Causeway Arches
+            (Vec3::new(-17.25, 8.9, 3.0), 14.0, [1.0, 0.72, 0.36], 1.25),
+            (Vec3::new(17.25, 8.9, 3.0), 14.0, [1.0, 0.72, 0.36], 1.25),
+            // Boiler Foundry roaring deep orange furnace + manifold spill
+            (Vec3::new(-33.5, 5.6, 4.0), 16.0, [1.0, 0.42, 0.08], (if state.foundry_solved { 3.4 } else { 2.8 }) * hearth_flicker),
+            (Vec3::new(-29.2, 6.4, 4.0), 14.0, [1.0, 0.56, 0.22], 1.15 * (0.96 + 0.04 * hearth_flicker)),
+            // Harbor Lighthouse rotating golden Fresnel beacon
+            (Vec3::new(14.2, 13.6, 27.5), 28.0, [1.0, 0.80, 0.40], 3.2),
+            // Conservatory dome + interior glow
+            (Vec3::new(32.0, 11.2, 4.0), 20.0, [0.25, 0.92, 0.68], if state.conservatory_solved { 2.6 } else { 1.1 }),
+            (Vec3::new(28.5, 6.5, 4.0), 12.0, [0.55, 0.96, 0.78], 0.8),
+            // Observatory + Lookout Gazebo
+            (Vec3::new(-22.0, 11.0, -22.0), 20.0, [0.36, 0.72, 1.0], if state.observatory_solved { 2.8 } else { 1.1 }),
+            (Vec3::new(20.0, 8.2, -20.0), 14.0, [1.0, 0.76, 0.42], 1.05 * lamp_flicker),
+            // Master Ignition Pedestal + Gate Towers + Sanctum Linking Engine (flashes vivid electric cyan during Tesla arcs!)
+            (Vec3::new(0.0, 7.6, -10.9), 18.5, [1.0 - arc_f * 0.66, 0.82 + arc_f * 0.08, 0.52 + arc_f * 0.48], 1.45 + arc_f * 3.25),
+            (Vec3::new(0.0, 7.8, -42.0), 26.0, [1.0, 0.84, 0.46], if state.awakened { 4.2 } else { 2.2 }),
+            (Vec3::new(0.0, 8.0, -23.0), 16.0, [1.0, 0.76, 0.42], if state.bridge_lowered { 1.6 } else { 0.4 }),
+        ];
+        for (i, (pos, range, col, inten)) in lights.iter().enumerate() {
+            pl_pos[i] = [pos.x, pos.y, pos.z, *range];
+            pl_col[i] = [col[0], col[1], col[2], *inten];
+        }
+
+        let frame = FrameUniform {
+            view_proj: view_proj.to_cols_array_2d(),
+            light_view_proj: light_view_proj.to_cols_array_2d(),
+            camera_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 1.0],
+            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, 0.0],
+            sun_color: [1.0, 0.84, 0.64, 2.5 + dawn * 1.0],
+            sky_color: [0.42, 0.58, 0.86, 1.0],
+            ground_color: [0.21, 0.17, 0.13, 1.0],
+            fog_color: [0.14 + dawn * 0.28, 0.18 + dawn * 0.22, 0.27 + dawn * 0.14, 1.0],
+            params: [t, dawn, 0.0076, 1.06],
+            pl_pos_range: pl_pos,
+            pl_col_int: pl_col,
+        };
+
+        let mut draws = Vec::with_capacity(640);
+        let is_hov = |a: InteractAction| hovered == Some(a);
+        let hl = |d: DrawCmd, a: InteractAction| -> DrawCmd {
+            if is_hov(a) { d.emissive(1.0, 0.88, 0.52, 0.95) } else { d }
+        };
+
+        let tr = |x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32| {
+            Mat4::from_scale_rotation_translation(Vec3::new(sx, sy, sz), Quat::IDENTITY, Vec3::new(x, y, z))
+        };
+        let trr = |x: f32, y: f32, z: f32, rot: Quat, sx: f32, sy: f32, sz: f32| {
+            Mat4::from_scale_rotation_translation(Vec3::new(sx, sy, sz), rot, Vec3::new(x, y, z))
+        };
+        // Helper: Victorian brass-caged Aether Prism Lantern (replaces bare low-poly diamonds)
+        let push_prism = |draws: &mut Vec<DrawCmd>, pos: Vec3, scale: f32, col: [f32; 3], e_int: f32, spin: f32, act: Option<InteractAction>| {
+            let rot = Quat::from_rotation_y(spin);
+            let mut crystal = DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(pos.x, pos.y, pos.z, rot, scale, scale, scale))
+                .color(col[0], col[1], col[2], 1.0)
+                .emissive(col[0], col[1], col[2], e_int);
+            if let Some(a) = act {
+                crystal = hl(crystal, a);
+            }
+            draws.push(crystal);
+            let cage_r = scale * 0.62;
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(pos.x, pos.y, pos.z, rot * Quat::from_rotation_x(FRAC_PI_2), cage_r, cage_r * 0.48, cage_r)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(pos.x, pos.y, pos.z, rot * Quat::from_rotation_y(FRAC_PI_2) * Quat::from_rotation_x(FRAC_PI_2), cage_r, cage_r * 0.48, cage_r)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(pos.x, pos.y + cage_r, pos.z, scale * 0.14, scale * 0.14, scale * 0.14)).pbr(0.88, 0.20));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(pos.x, pos.y - cage_r, pos.z, scale * 0.14, scale * 0.14, scale * 0.14)).pbr(0.88, 0.20));
+        };
+        // Helpers: Cohesive sea-breeze volumetric soft-particle steam (puffs + stretched jets)
+        let wind = Vec3::new(0.88, 0.0, 0.36);
+        let steam_env = |p: f32| -> f32 {
+            let fi = (p / 0.14).clamp(0.0, 1.0);
+            let fo = 1.0 - ((p - 0.45) / 0.55).clamp(0.0, 1.0);
+            fi * fi * (3.0 - 2.0 * fi) * fo * fo * (3.0 - 2.0 * fo)
+        };
+        let push_steam_puff = |draws: &mut Vec<DrawCmd>,
+                               pos: Vec3,
+                               size: f32,
+                               tint: [f32; 3],
+                               alpha: f32,
+                               spin: f32,
+                               age: f32,
+                               seed: f32,
+                               density: f32| {
+            draws.push(
+                DrawCmd::steam(pos, size, size, spin, Vec3::ZERO, 0.0, age, seed, density)
+                    .color(tint[0], tint[1], tint[2], alpha),
+            );
+        };
+        let push_steam_jet = |draws: &mut Vec<DrawCmd>,
+                              pos: Vec3,
+                              width: f32,
+                              height: f32,
+                              jet_dir: Vec3,
+                              stretch: f32,
+                              tint: [f32; 3],
+                              alpha: f32,
+                              spin: f32,
+                              age: f32,
+                              seed: f32,
+                              density: f32| {
+            draws.push(
+                DrawCmd::steam(pos, width, height, spin, jet_dir, stretch, age, seed, density)
+                    .color(tint[0], tint[1], tint[2], alpha),
+            );
+        };
+
+        // 1. Displaced island terrain with slope-based rock cliff & wet shoreline shading
+        draws.push(DrawCmd::opaque(MeshId::Terrain, TexId::Turf, Mat4::IDENTITY).pbr(0.0, 0.94).terrain());
+
+        // 2. Paved plateau decks with world-space TRIPLANAR mapping (zero UV stretching on round walls!)
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Cobble, tr(0.0, 3.82, 0.0, 27.4, 0.5, 27.4)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Cobble, tr(-32.0, 3.82, 4.0, 22.4, 0.5, 22.4)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Cobble, tr(32.0, 3.82, 4.0, 22.4, 0.5, 22.4)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(-22.0, 6.26, -22.0, 20.4, 0.6, 20.4)).uv_scale(0.28).pbr(0.05, 0.82).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(20.0, 5.26, -20.0, 18.0, 0.6, 18.0)).uv_scale(0.28).pbr(0.05, 0.82).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Cobble, tr(0.0, 3.78, -42.0, 21.6, 0.6, 21.6)).uv_scale(0.32).pbr(0.0, 0.86).triplanar());
+
+        // Causeways & Overhead Riveted Copper Pipe Arches
+        let mut push_causeway = |cx: f32, y: f32, cz: f32, len: f32, w: f32| {
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, tr(cx, y - 0.32, cz, len, 0.8, w)).uv_scale(2.0).pbr(0.0, 0.85));
+            for sz in [-1.0_f32, 1.0] {
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(cx, y + 0.25, cz + sz * (w * 0.5 - 0.14), len, 0.45, 0.26)).pbr(0.84, 0.26));
+                draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(cx, y + 0.9, cz + sz * (w * 0.5 - 0.14), 0.12, 0.12, 0.12)));
+                // Overhead pipe arch pillars + top beam at midpoint
+                draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(cx, y + 2.75, cz + sz * (w * 0.5 - 0.2), 0.36, 5.5, 0.36)).pbr(0.62, 0.38));
+            }
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(cx, y + 5.5, cz, 0.52, 0.44, w + 0.2)).pbr(0.85, 0.25));
+            // Brass pressure dome & twin diagonal steam relief jets atop each causeway overhead pipe arch
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(cx, y + 5.82, cz, 0.52, 0.52, 0.52)).pbr(0.86, 0.22));
+            for side in [-1.0_f32, 1.0_f32] {
+                draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(cx + side * 0.28, y + 6.08, cz, Quat::from_rotation_z(-side * 0.58), 0.14, 0.62, 0.14)).pbr(0.86, 0.22));
+                let nozzle_dir = Vec3::new(side * 0.72, 0.69, 0.0).normalize();
+                for k in 0..14 {
+                    let jp = ((t * 0.68 + (cx * 0.03).abs() + if side > 0.0 { 0.19 } else { 0.0 } + k as f32 / 14.0) % 1.0).clamp(0.0, 1.0);
+                    let jet_dir = nozzle_dir.lerp((Vec3::Y + wind * 0.65).normalize(), jp * 0.78).normalize();
+                    let j_pos = Vec3::new(cx + side * (0.42 + jp * 2.05), y + 6.26 + jp.powf(0.88) * 3.3, cz)
+                        + wind * (jp * jp * 2.4)
+                        + Vec3::new(0.0, 0.0, (t * 1.1 + k as f32 * 1.7 + side).sin() * 0.28 * jp);
+                    let w_sz = 0.62 + jp * 2.15;
+                    let h_sz = 1.08 + jp * 2.35;
+                    let stretch = (1.0 - jp) * 0.82;
+                    let alpha = steam_env(jp) * 0.40;
+                    let seed = (k as f32 * 1.37 + cx * 0.11 + side * 2.1).abs();
+                    push_steam_jet(&mut draws, j_pos, w_sz, h_sz, jet_dir, stretch, [0.96, 0.94, 0.91], alpha, jp * 2.1 * side + seed * 0.4, jp, seed, 1.15);
+                }
+            }
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(cx, y + 4.95, cz, 0.32, 0.36, 0.32)).color(1.0, 0.84, 0.46, 1.0).emissive(1.0, 0.66, 0.22, 1.9).unlit());
+            draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(cx, y + 4.95, cz, Quat::from_rotation_y((cam_pos.x - cx).atan2(cam_pos.z - cz)), 2.2, 2.2, 1.0)).color(1.0, 0.72, 0.28, 0.32).emissive(1.0, 0.68, 0.24, 0.65).unlit().translucent());
+        };
+        push_causeway(-17.25, 4.05, 3.0, 13.8, 6.8);
+        push_causeway(17.25, 4.05, 3.0, 13.8, 6.8);
+
+        let mut push_ramp = |p1: Vec3, p2: Vec3, width: f32| {
+            let d = p2 - p1;
+            let horiz = d.x.hypot(d.z);
+            let len = d.length() + 0.6;
+            let yaw = d.x.atan2(d.z);
+            let pitch = -d.y.atan2(horiz);
+            let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
+            let mid = (p1 + p2) * 0.5 - Vec3::new(0.0, 0.16, 0.0);
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, trr(mid.x, mid.y, mid.z, rot, width, 0.45, len)).uv_scale(2.0));
+        };
+        push_ramp(Vec3::new(0.0, 1.6, 22.0), Vec3::new(0.0, 4.05, 11.8), 6.6);
+        push_ramp(Vec3::new(-8.5, 4.05, -8.5), Vec3::new(-16.5, 6.55, -16.5), 5.8);
+        push_ramp(Vec3::new(8.5, 4.05, -8.5), Vec3::new(15.2, 5.55, -15.2), 5.4);
+
+        // 3. Arrival Pier, Welcome Arch, Steam Skiff
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, tr(0.0, 1.44, 30.0, 7.6, 0.36, 16.5)).uv_scale(2.0));
+        for z in [23.0, 27.6, 32.2, 36.8] {
+            for sx in [-3.4, 3.4] {
+                draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Wood, tr(sx, 0.1, z, 0.46, 3.8, 0.46)));
+                draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(sx, 1.98, z, 0.36, 0.72, 0.36)).pbr(0.7, 0.45));
+            }
+        }
+        // Arrival Pier brass balustrades linking bollards
+        for sx in [-3.4_f32, 3.4] {
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(sx, 2.22, 29.9, 0.10, 0.08, 13.8)).pbr(0.84, 0.26));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(sx, 1.90, 29.9, 0.07, 0.06, 13.8)).pbr(0.76, 0.38));
+        }
+        // Dockside Steaming Cargo Crane / Hoist on west pier bollard footprint (-3.4, 27.6)
+        let cr_x = -3.4_f32;
+        let cr_z = 27.6_f32;
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(cr_x, 3.72, cr_z, 0.34, 4.2, 0.34)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(cr_x, 2.45, cr_z, 0.22, 0.35, 0.22)).pbr(0.84, 0.24));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(cr_x, 5.75, cr_z, 0.22, 0.35, 0.22)).pbr(0.84, 0.24));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, trr(cr_x - 1.38, 6.28, cr_z, Quat::from_rotation_z(-0.34), 3.1, 0.22, 0.24)).pbr(0.06, 0.78));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(cr_x - 1.05, 5.45, cr_z, Quat::from_rotation_z(0.58), 2.4, 0.09, 0.12)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, trr(cr_x - 2.75, 6.72, cr_z, Quat::from_rotation_z(t * 0.4), 0.56, 0.56, 0.32)).pbr(0.86, 0.22));
+        let hoist_bob = (t * 1.1).sin() * 0.12;
+        let hoist_sway = (t * 0.85).sin() * 0.045;
+        let crate_y = 3.15 + hoist_bob;
+        let cable_h = (6.65 - (crate_y + 0.38)).max(0.5);
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(cr_x - 2.75, crate_y + 0.38 + cable_h * 0.5, cr_z, 0.04, cable_h, 0.04)).pbr(0.76, 0.36));
+        let h_rot = Quat::from_rotation_y(0.32 + hoist_sway);
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, trr(cr_x - 2.75, crate_y, cr_z, h_rot, 0.78, 0.72, 0.78)).uv_scale(1.4).pbr(0.05, 0.80));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(cr_x - 2.75, crate_y + 0.30, cr_z, h_rot, 0.82, 0.06, 0.82)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(cr_x - 2.75, crate_y - 0.30, cr_z, h_rot, 0.82, 0.06, 0.82)).pbr(0.84, 0.26));
+        // Arrival Pier Dockside Steam Donkey Winch chugging behind crane mast (-3.15, 1.62, 26.2)
+        let dw_x = -3.15_f32;
+        let dw_z = 26.2_f32;
+        let dw_p = (t * 5.2).sin();
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(dw_x, 2.38, dw_z, 0.82, 1.52, 0.82)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(dw_x, 3.08, dw_z, 0.42, 0.32, 0.42)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, tr(dw_x + 0.40, 2.02, dw_z, 0.08, 0.28, 0.36)).color(1.0, 0.46, 0.12, 1.0).emissive(1.0, 0.42, 0.08, 2.2).unlit());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(dw_x - 0.12, 3.45 + dw_p * 0.18, dw_z + 0.30, 0.14, 0.72, 0.14)).pbr(0.88, 0.20));
+        draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, trr(dw_x + 0.48, 2.25, dw_z + 0.32, Quat::from_rotation_y(FRAC_PI_2) * Quat::from_rotation_z(t * 2.8), 0.42, 0.42, 0.26)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(dw_x, 3.68, dw_z - 0.12, 0.22, 1.25, 0.22)).pbr(0.84, 0.26));
+        let dw_pulse = 1.0 + 0.18 * (t * 5.2).sin();
+        for k in 0..12 {
+            let p = ((t * 0.62 + k as f32 / 12.0) % 1.0).clamp(0.0, 1.0);
+            let pos = Vec3::new(dw_x, 4.30 + p.powf(0.86) * 3.2, dw_z - 0.12)
+                + wind * (p * p * 2.4)
+                + Vec3::new((t * 1.2 + k as f32 * 1.1).sin() * 0.22 * p, 0.0, (t * 0.9 + k as f32 * 1.5).cos() * 0.22 * p);
+            let sz = (0.58 + p * 1.95) * (1.0 + (1.0 - p) * (dw_pulse - 1.0));
+            let alpha = steam_env(p) * 0.46;
+            let seed = 11.4 + k as f32 * 1.93;
+            push_steam_puff(&mut draws, pos, sz, [0.96, 0.94, 0.90], alpha, p * 2.4 + k as f32 * 0.8, p, seed, 1.22);
+        }
+        // Arrival Pier cargo crates & iron-hooped barrel clusters (kept off central walkway)
+        for &(cx, cz, s, ry) in &[
+            (-2.65_f32, 36.1_f32, 0.78_f32, 0.24_f32),
+            (-2.45, 35.25, 0.58, -0.35),
+            (-2.68, 36.05, 0.52, 0.55), // stacked crate
+            (2.65, 35.9, 0.72, -0.18),
+        ] {
+            let cy = if cz > 36.0 && cx < 0.0 && s < 0.6 { 1.62 + 0.78 + s * 0.5 } else { 1.62 + s * 0.5 };
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, trr(cx, cy, cz, Quat::from_rotation_y(ry), s, s, s)).uv_scale(1.4).pbr(0.05, 0.80));
+            // Brass corner reinforcement bands
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(cx, cy + s * 0.42, cz, Quat::from_rotation_y(ry), s * 1.04, 0.06, s * 1.04)).pbr(0.82, 0.28));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(cx, cy - s * 0.42, cz, Quat::from_rotation_y(ry), s * 1.04, 0.06, s * 1.04)).pbr(0.82, 0.28));
+        }
+        for &(bx, bz, bh) in &[
+            (2.68_f32, 36.85_f32, 0.96_f32),
+            (2.12, 36.55, 0.88),
+            (-2.68, 33.4, 0.94),
+        ] {
+            let by = 1.62 + bh * 0.5;
+            draws.push(DrawCmd::opaque(MeshId::Barrel, TexId::Wood, tr(bx, by, bz, 0.95, bh, 0.95)).pbr(0.04, 0.78));
+            for hy in [-0.30_f32, 0.30] {
+                draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Iron, tr(bx, by + hy * bh, bz, 0.365, 0.30, 0.365)).pbr(0.76, 0.36));
+            }
+        }
+        // Rotating Victorian Harbor Lighthouse east of the Arrival Pier
+        let lh_x = 14.2_f32;
+        let lh_z = 27.5_f32;
+        let lh_rot = t * 0.65;
+        // Rocky basalt outcrop supporting the lighthouse
+        for &(ox, oz, sx, sy, sz, ry) in &[
+            (0.0_f32, 0.0_f32, 6.8_f32, 4.4_f32, 6.4_f32, 0.3_f32),
+            (-2.8, 1.8, 4.2, 2.8, 3.8, 1.4),
+            (2.9, -1.5, 4.6, 3.1, 4.0, 2.2),
+            (1.4, 2.8, 3.8, 2.4, 3.4, 0.9),
+        ] {
+            draws.push(DrawCmd::opaque(MeshId::Boulder, TexId::CliffRock, trr(lh_x + ox, sy * 0.12 - 0.3, lh_z + oz, Quat::from_rotation_y(ry), sx, sy, sz)).uv_scale(0.30).pbr(0.02, 0.88).triplanar());
+        }
+        // Stepped stone foundation & tapered triplanar ashlar masonry tower
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(lh_x, 2.1, lh_z, 5.2, 2.8, 5.2)).uv_scale(0.36).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(lh_x, 5.5, lh_z, 4.1, 4.4, 4.1)).uv_scale(0.34).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(lh_x, 7.6, lh_z, 2.08, 0.72, 2.08)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(lh_x, 9.8, lh_z, 3.3, 4.5, 3.3)).uv_scale(0.34).triplanar());
+        // Brass gallery collar + railing posts + lantern room iron ribs
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(lh_x, 12.15, lh_z, 4.3, 0.42, 4.3)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Iron, tr(lh_x, 12.95, lh_z, 2.12, 0.42, 2.12)).pbr(0.76, 0.34));
+        for k in 0..8 {
+            let ra = (k as f32 / 8.0) * TAU;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(lh_x + ra.cos() * 2.05, 12.6, lh_z + ra.sin() * 2.05, 0.08, 0.85, 0.08)).pbr(0.76, 0.34));
+        }
+        for k in 0..6 {
+            let ra = (k as f32 / 6.0) * TAU;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(lh_x + ra.cos() * 1.15, 13.45, lh_z + ra.sin() * 1.15, 0.11, 2.3, 0.11)).pbr(0.76, 0.32));
+        }
+        // Copper conical roof cap & brass lightning finial
+        draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Copper, tr(lh_x, 15.25, lh_z, 3.4, 2.0, 3.4)).pbr(0.55, 0.42));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(lh_x, 16.55, lh_z, 0.14, 1.3, 0.14)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(lh_x, 17.25, lh_z, 0.28, 0.28, 0.28)).pbr(0.88, 0.20));
+        // Glowing golden Fresnel lens + soft halo + sweeping volumetric light beam
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(lh_x, 13.55, lh_z, 1.18, 1.35, 1.18)).color(1.0, 0.92, 0.62, 1.0).emissive(1.0, 0.80, 0.34, 3.4).unlit());
+        let lh_fc = (cam_pos.x - lh_x).atan2(cam_pos.z - lh_z);
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(lh_x, 13.55, lh_z, Quat::from_rotation_y(lh_fc), 6.4, 6.4, 1.0)).color(1.0, 0.82, 0.38, 0.45).emissive(1.0, 0.78, 0.32, 1.2).unlit().translucent());
+        for dir_sign in [1.0_f32, -1.0_f32] {
+            let yaw = lh_rot + if dir_sign < 0.0 { PI } else { 0.0 };
+            let beam_rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(-FRAC_PI_2 - 0.14);
+            let beam_dir = beam_rot * Vec3::new(0.0, -1.0, 0.0);
+            let beam_len = 28.0_f32;
+            let beam_pos = Vec3::new(lh_x, 13.55, lh_z) + beam_dir * (beam_len * 0.5);
+            draws.push(
+                DrawCmd::opaque(MeshId::OpenCone, TexId::White, trr(beam_pos.x, beam_pos.y, beam_pos.z, beam_rot, 7.6, beam_len, 7.6))
+                    .color(1.0, 0.90, 0.56, 0.28)
+                    .emissive(1.0, 0.84, 0.44, 1.35)
+                    .volumetric(),
+            );
+        }
+        // Bobbing steam skiff synced with larger harbor swells, glowing portholes & spinning propeller
+        let bob_y = 0.46 + (t * 1.35).sin() * 0.24 + (t * 1.55 + 1.1).cos() * 0.12;
+        let skiff_rot = Quat::from_rotation_y(0.22)
+            * Quat::from_rotation_x((t * 1.35 + 0.6).cos() * 0.065)
+            * Quat::from_rotation_z((t * 1.55).sin() * 0.085);
+        let skiff_m = Mat4::from_rotation_translation(skiff_rot, Vec3::new(-6.4, bob_y, 31.5));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, skiff_m * tr(0.0, 0.0, 0.0, 2.1, 0.85, 5.2)).pbr(0.05, 0.72));
+        draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Brass, skiff_m * trr(0.0, 0.05, -3.25, Quat::from_rotation_x(-FRAC_PI_2), 1.9, 1.6, 0.8)).pbr(0.85, 0.24));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, skiff_m * tr(0.0, 1.3, 0.5, 0.48, 2.2, 0.48)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, skiff_m * tr(0.0, 2.38, 0.5, 0.56, 0.14, 0.56)).pbr(0.88, 0.20));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Copper, skiff_m * tr(0.0, 0.75, 1.1, 1.4, 0.9, 1.8)).pbr(0.60, 0.40));
+        for px in [-0.73_f32, 0.73] {
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, skiff_m * tr(px, 0.82, 0.9, 0.18, 0.18, 0.18)).color(1.0, 0.84, 0.44, 1.0).emissive(1.0, 0.68, 0.22, 1.9).unlit());
+        }
+        // Spinning port-side brass paddlewheel, splash-guard housing & stern rudder tiller
+        draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, skiff_m * trr(-1.18, 0.12, 0.4, Quat::from_rotation_y(FRAC_PI_2) * Quat::from_rotation_z(-t * 2.6), 0.72, 0.72, 0.45)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::TorusHalf, TexId::Brass, skiff_m * trr(-1.18, 0.16, 0.4, Quat::from_rotation_y(FRAC_PI_2), 0.80, 0.80, 0.80)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, skiff_m * trr(0.0, 0.58, 2.48, Quat::from_rotation_x(-0.22), 0.12, 0.12, 0.75)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, skiff_m * trr(0.0, -0.05, 2.75, Quat::from_rotation_z(t * 2.2), 0.55, 0.55, 0.5)).pbr(0.86, 0.22));
+        // Proper brass-framed bow lantern housing on an iron stanchion (replaces floating bow orb)
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, skiff_m * tr(0.0, 0.92, -1.65, 0.10, 1.05, 0.10)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, skiff_m * tr(0.0, 1.42, -1.65, 0.30, 0.08, 0.30)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, skiff_m * tr(0.0, 1.62, -1.65, 0.22, 0.26, 0.22)).color(1.0, 0.86, 0.48, 1.0).emissive(1.0, 0.72, 0.26, 2.2).unlit());
+        draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Brass, skiff_m * tr(0.0, 1.84, -1.65, 0.42, 0.20, 0.42)).pbr(0.86, 0.22));
+        // Live rocking funnel rim coordinate for cohesive Steam Skiff stack plume
+        let skiff_funnel = skiff_m.transform_point3(Vec3::new(0.0, 2.48, 0.5));
+        for k in 0..20 {
+            let p = ((t * 0.26 + k as f32 / 20.0) % 1.0).clamp(0.0, 1.0);
+            let sz = 0.72 + p * 2.68;
+            let pos = skiff_funnel
+                + Vec3::new(0.0, p.powf(0.84) * 5.8, 0.0)
+                + wind * (p * p * 4.0)
+                + Vec3::new((t * 0.9 + k as f32 * 1.2).sin() * 0.34 * p, 0.0, (t * 0.75 + k as f32 * 1.7).cos() * 0.34 * p);
+            let alpha = steam_env(p) * 0.48;
+            let tint = [0.97 - p * 0.05, 0.93 + p * 0.01, 0.88 + p * 0.06];
+            push_steam_puff(&mut draws, pos, sz, tint, alpha, p * 2.6 + k as f32 * 0.7, p, 4.2 + k as f32 * 1.7, 1.32);
+        }
+
+        // Arrival Pier Mechanical Semaphore Telegraph & Weather Post (east railing, path wide open)
+        let sm_x = 2.95_f32;
+        let sm_z = 24.4_f32;
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(sm_x, 1.92, sm_z, 0.48, 0.62, 0.48)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, trr(sm_x - 0.18, 2.25, sm_z, Quat::from_rotation_y(FRAC_PI_2) * Quat::from_rotation_z(t * 0.65), 0.34, 0.34, 0.22)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(sm_x, 4.15, sm_z, 0.14, 4.7, 0.14)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(sm_x, 5.65, sm_z, 0.16, 0.25, 0.16)).pbr(0.86, 0.22));
+        // Twin articulated red-and-brass semaphore arms snapping every 3s with smoothstep easing
+        let sm_phase = (t / 3.0).fract();
+        let sm_ease = (sm_phase * 4.0).clamp(0.0, 1.0);
+        let sm_s = sm_ease * sm_ease * (3.0 - 2.0 * sm_ease);
+        let sm_idx = (t / 3.0).floor() as i32;
+        let arm_pairs = [(-0.75_f32, 0.75_f32), (-1.25, 0.25), (-0.35, 1.25), (-1.1, 1.1)];
+        let (a_prev_l, a_prev_r) = arm_pairs[(sm_idx.rem_euclid(4)) as usize];
+        let (a_next_l, a_next_r) = arm_pairs[((sm_idx + 1).rem_euclid(4)) as usize];
+        for (ay, ang, side) in [
+            (6.05_f32, a_prev_l + (a_next_l - a_prev_l) * sm_s, -1.0_f32),
+            (5.48_f32, a_prev_r + (a_next_r - a_prev_r) * sm_s, 1.0_f32),
+        ] {
+            let am = Mat4::from_translation(Vec3::new(sm_x, ay, sm_z + 0.12)) * Mat4::from_rotation_z(ang);
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, am * tr(side * 0.56, 0.0, 0.0, 1.12, 0.18, 0.06)).color(0.76, 0.16, 0.14, 1.0).pbr(0.25, 0.55));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, am * tr(side * 0.96, 0.0, 0.0, 0.20, 0.22, 0.08)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, am * tr(0.0, 0.0, 0.0, 0.20, 0.20, 0.20)).pbr(0.86, 0.22));
+        }
+        // Side-arm spinning 3-cup brass anemometer + emerald starboard harbor lantern
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(sm_x + 0.36, 4.92, sm_z, 0.72, 0.07, 0.07)).pbr(0.76, 0.34));
+        for c in 0..3 {
+            let ca = t * 3.8 + (c as f32 / 3.0) * TAU;
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(sm_x + 0.68 + ca.cos() * 0.18, 5.10, sm_z + ca.sin() * 0.18, Quat::from_rotation_y(-ca), 0.36, 0.03, 0.03)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(sm_x + 0.68 + ca.cos() * 0.36, 5.10, sm_z + ca.sin() * 0.36, 0.11, 0.11, 0.11)).pbr(0.88, 0.20));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(sm_x, 6.62, sm_z, 0.24, 0.24, 0.24)).color(0.24, 0.94, 0.62, 1.0).emissive(0.18, 0.90, 0.56, 2.0).unlit());
+
+        // Welcome Arch (plinth bases + brass collars + backing board + sagging catenary cables to pier lamps)
+        for sx in [-3.3_f32, 3.3] {
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(sx, 1.82, 22.2, 0.92, 0.44, 0.92)).uv_scale(0.6).triplanar());
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(sx, 3.9, 22.2, 0.54, 4.6, 0.54)).pbr(0.76, 0.32));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(sx, 5.95, 22.2, 0.68, 0.22, 0.68)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Catenary, TexId::Brass, trr(sx * 0.98, 5.75, 23.6, Quat::from_rotation_y(FRAC_PI_2), 2.8, 2.2, 1.0)).pbr(0.84, 0.26));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(0.0, 6.1, 22.2, 7.2, 0.42, 0.46)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(0.0, 6.1, 22.34, 3.92, 1.24, 0.14)).pbr(0.72, 0.38));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignArch, tr(0.0, 6.1, 22.44, 3.8, 1.15, 1.0)).unlit());
+
+        // 4. Central Clockwork Plaza: Grand Orrery Spire (stepped plinth, buttresses, planetary arms!)
+        let mult = if state.awakened { 4.2 } else { 1.0 + state.conduits_lit_count() as f32 * 0.35 };
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(0.0, 4.30, 0.0, 7.6, 0.50, 7.6)).uv_scale(0.36).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(0.0, 4.78, 0.0, 6.2, 0.56, 6.2)).uv_scale(0.38).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(0.0, 5.20, 0.0, 4.8, 0.34, 4.8)).uv_scale(0.40).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(0.0, 5.36, 0.0, 2.45, 0.72, 2.45)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(0.0, 4.56, 0.0, 3.82, 0.60, 3.82)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(0.0, 8.55, 0.0, 2.6, 7.6, 2.6)).uv_scale(0.45).pbr(0.64, 0.36).triplanar());
+        // 2 seamless vertical crossed brass buttress arches anchoring the lower copper column cleanly below all gears
+        for k in 0..2 {
+            let ba = (k as f32) * FRAC_PI_2 + FRAC_PI_4;
+            draws.push(DrawCmd::opaque(MeshId::TorusHalf, TexId::Brass, trr(0.0, 5.20, 0.0, Quat::from_rotation_y(ba), 2.60, 2.15, 2.60)).pbr(0.84, 0.26));
+        }
+        // Brass spire capital + slim central mounting spindle clearing all tumbling orbital rings!
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(0.0, 12.34, 0.0, 1.34, 0.55, 1.34)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Brass, tr(0.0, 12.60, 0.0, 2.52, 0.54, 2.52)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(0.0, 13.42, 0.0, 0.22, 1.45, 0.22)).pbr(0.88, 0.20));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(0.0, 14.85, 0.0, Quat::from_rotation_y(t * 0.45 * mult), 2.3, 2.3, 2.3)).pbr(0.84, 0.25));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(0.0, 14.85, 0.0, Quat::from_rotation_x(-t * 0.6 * mult), 1.7, 1.7, 1.7)).pbr(0.84, 0.25));
+        push_prism(&mut draws, Vec3::new(0.0, 14.85, 0.0), 1.4, [1.0, 0.9, 0.62], 1.3, t * 0.9 * mult, None);
+        // Revolving brass planetary Orrery arms (sapphire moon + ringed brass planet)
+        let arm1_a = t * 0.55 * mult;
+        let arm1_len = 2.9_f32;
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(arm1_a.cos() * arm1_len * 0.5, 14.85, arm1_a.sin() * arm1_len * 0.5, Quat::from_rotation_y(-arm1_a), arm1_len, 0.07, 0.07)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(arm1_a.cos() * arm1_len, 14.85, arm1_a.sin() * arm1_len, 0.52, 0.52, 0.52)).color(0.32, 0.64, 1.0, 1.0).emissive(0.24, 0.52, 1.0, 1.1).pbr(0.25, 0.18));
+        let arm2_a = -t * 0.34 * mult + 1.8;
+        let arm2_len = 4.1_f32;
+        let p2x = arm2_a.cos() * arm2_len;
+        let p2z = arm2_a.sin() * arm2_len;
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(p2x * 0.5, 15.30, p2z * 0.5, Quat::from_rotation_y(-arm2_a), arm2_len, 0.07, 0.07)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(p2x, 15.30, p2z, 0.72, 0.72, 0.72)).pbr(0.88, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Copper, trr(p2x, 15.30, p2z, Quat::from_rotation_x(0.42) * Quat::from_rotation_z(0.25), 0.70, 0.35, 0.70)).pbr(0.76, 0.28));
+
+        // Physically non-colliding, axle-mounted clockwork gear train clearing buttresses below
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, trr(0.0, 9.05, 1.35, Quat::from_rotation_x(FRAC_PI_2), 0.34, 0.60, 0.34)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Gear16, TexId::Brass, trr(0.0, 9.05, 1.56, Quat::from_rotation_z(t * 0.36 * mult), 1.38, 1.38, 1.45)).pbr(0.86, 0.22));
+        // Coplanar meshing upper copper pinion gear (12 teeth vs 16 teeth)
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, trr(1.06, 10.95, 1.15, Quat::from_rotation_x(FRAC_PI_2), 0.28, 1.05, 0.28)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Copper, trr(1.06, 10.95, 1.56, Quat::from_rotation_z(-t * 0.36 * (16.0 / 12.0) * mult + 0.26), 1.035, 1.035, 1.40)).pbr(0.66, 0.34));
+        // Back (-Z) gear with iron axle shaft
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, trr(0.0, 9.05, -1.35, Quat::from_rotation_x(FRAC_PI_2), 0.34, 0.60, 0.34)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Gear16, TexId::Copper, trr(0.0, 9.05, -1.56, Quat::from_rotation_z(-t * 0.36 * mult), 1.38, 1.38, 1.45)).pbr(0.66, 0.34));
+        // Left & right side gears sized to clear front/back gears cleanly
+        for &(sx, dir) in &[(1.56_f32, 1.0_f32), (-1.56_f32, -1.0_f32)] {
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, trr(sx * 0.86, 9.05, 0.0, Quat::from_rotation_z(FRAC_PI_2), 0.30, 0.60, 0.30)).pbr(0.76, 0.34));
+            draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, trr(sx, 9.05, 0.0, Quat::from_rotation_y(FRAC_PI_2) * Quat::from_rotation_z(t * 0.45 * mult * dir), 1.22, 1.22, 1.40)).pbr(0.84, 0.24));
+        }
+
+        // 3 Conduit Crystal Beacons (ornate stepped ashlar stone & brass pedestals) + Conduit Pipes
+        let beacons = [
+            (MeshId::ConduitFoundry, state.foundry_solved, Vec3::new(-3.2, 6.75, 1.5), [1.0, 0.72, 0.30]),
+            (MeshId::ConduitConservatory, state.conservatory_solved, Vec3::new(3.2, 6.75, 1.5), [0.23, 0.88, 0.64]),
+            (MeshId::ConduitObservatory, state.observatory_solved, Vec3::new(-2.0, 6.75, -2.8), [0.36, 0.70, 1.0]),
+        ];
+        for (pipe_mesh, lit, bp, col) in beacons {
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(bp.x, 4.28, bp.z, 1.15, 0.45, 1.15)).uv_scale(0.5).pbr(0.04, 0.84).triplanar());
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(bp.x, 5.25, bp.z, 0.76, 1.75, 0.76)).uv_scale(0.5).pbr(0.04, 0.84).triplanar());
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(bp.x, 4.52, bp.z, 0.44, 0.38, 0.44)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(bp.x, 6.10, bp.z, 0.40, 0.36, 0.40)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(bp.x, 6.14, bp.z, 0.90, 0.14, 0.90)).pbr(0.86, 0.22));
+            let e_int = if lit { 1.8 } else { 0.14 };
+            push_prism(&mut draws, Vec3::new(bp.x, bp.y + (t * 2.0).sin() * 0.08, bp.z), 0.9, col, e_int, t * if lit { 2.2 } else { 0.5 }, None);
+            draws.push(DrawCmd::opaque(pipe_mesh, TexId::Copper, Mat4::IDENTITY).pbr(0.65, 0.38).emissive(col[0], col[1], col[2], if lit { 0.65 } else { 0.04 }));
+        }
+
+        // 4b. Central Clockwork Plaza Kinetic Gizmos & Victorian Contraptions
+        // Dual Reciprocating Steam Piston Booster Stations flanking northern causeways
+        for (idx, &(px, pz, side)) in [(-10.8_f32, 6.2_f32, -1.0_f32), (10.8, 6.2, 1.0)].iter().enumerate() {
+            let phase = idx as f32 * PI * 0.7;
+            let stroke = (t * 2.8 + phase).sin();
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, tr(px, 4.30, pz, 1.85, 0.52, 1.85)).uv_scale(0.6).triplanar());
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(px, 5.10, pz, 1.12, 1.15, 1.12)).pbr(0.76, 0.34));
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(px, 4.62, pz, 0.60, 0.42, 0.60)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(px, 5.66, pz, 0.60, 0.42, 0.60)).pbr(0.86, 0.22));
+            // Pumping vertical brass piston rod + crosshead block
+            let cross_y = 6.22 + stroke * 0.42;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(px, 5.55 + stroke * 0.22, pz, 0.20, 1.35, 0.20)).pbr(0.88, 0.20));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(px, cross_y, pz, 0.56, 0.30, 0.56)).pbr(0.86, 0.22));
+            // Side-mounted spinning spoked iron flywheel + tilted brass connecting rod
+            let fw_x = px + side * 0.78;
+            let fw_rot = t * 2.8 + phase;
+            draws.push(DrawCmd::opaque(MeshId::Gear16, TexId::Iron, trr(fw_x, 5.20, pz, Quat::from_rotation_y(FRAC_PI_2) * Quat::from_rotation_z(fw_rot * side), 0.92, 0.92, 0.38)).pbr(0.76, 0.36));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(px + side * 0.50, (cross_y + 5.20) * 0.5, pz + fw_rot.cos() * 0.22, Quat::from_rotation_x(stroke * 0.28), 0.10, 1.25, 0.10)).pbr(0.86, 0.22));
+            // Exhaust stack puffing rhythmic white steam near top-dead-center + amber sight-glass dome
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(px - side * 0.62, 5.65, pz - 0.35, 0.22, 1.65, 0.22)).pbr(0.62, 0.38));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(px, 5.22, pz + 0.60, 0.24, 0.32, 0.24)).color(1.0, 0.78, 0.34, 1.0).emissive(1.0, 0.64, 0.18, 1.6).unlit());
+            // Continuous phase-locked rhythmic exhaust puffs (stretched vertical jet relaxing into cloud)
+            let boost_pulse = 0.52 + 0.48 * stroke.max(-0.4);
+            for k in 0..10 {
+                let p = ((t * 0.76 + idx as f32 * 0.35 + k as f32 / 10.0) % 1.0).clamp(0.0, 1.0);
+                let pos = Vec3::new(px - side * 0.62, 6.46 + p.powf(0.85) * 2.85, pz - 0.35)
+                    + wind * (p * p * 2.1)
+                    + Vec3::new((t * 1.1 + k as f32).sin() * 0.20 * p, 0.0, (t * 0.8 + k as f32 * 1.4).cos() * 0.20 * p);
+                let w_sz = 0.56 + p * 1.65;
+                let h_sz = 0.94 + p * 1.72;
+                let stretch = (1.0 - p) * 0.78;
+                let alpha = steam_env(p) * 0.44 * (0.72 + 0.28 * boost_pulse);
+                let seed = 21.0 + idx as f32 * 7.3 + k as f32 * 1.51;
+                push_steam_jet(&mut draws, pos, w_sz, h_sz, (Vec3::Y + wind * p * 0.5).normalize(), stretch, [0.96, 0.94, 0.91], alpha, p * 2.2 + seed * 0.3, p, seed, 1.20);
+            }
+        }
+
+        // Monumental Victorian Walking-Beam Steam Engine at (-7.2, 4.05, 8.6) (mirrors Chronometer Clock Kiosk!)
+        let wb_x = -7.2_f32;
+        let wb_z = 8.6_f32;
+        let wb_rock = (t * 2.2).sin() * 0.24;
+        // Stepped limestone plinth & A-frame fulcrum column
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, tr(wb_x, 4.30, wb_z, 4.2, 0.52, 2.0)).uv_scale(0.55).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr(wb_x - 0.42, 6.22, wb_z, Quat::from_rotation_z(-0.14), 0.34, 3.45, 0.62)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr(wb_x + 0.42, 6.22, wb_z, Quat::from_rotation_z(0.14), 0.34, 3.45, 0.62)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(wb_x, 7.95, wb_z, Quat::from_rotation_x(FRAC_PI_2), 0.46, 0.88, 0.46)).pbr(0.88, 0.20));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(wb_x, 5.25, wb_z + 0.62, 0.24, 0.38, 0.24)).color(1.0, 0.72, 0.26, 1.0).emissive(1.0, 0.58, 0.16, 1.8).unlit());
+        // Giant rocking 4.2m cast-iron & brass Walking Beam
+        let beam_m = Mat4::from_translation(Vec3::new(wb_x, 7.95, wb_z)) * Mat4::from_rotation_z(wb_rock);
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, beam_m * tr(0.0, 0.0, 0.0, 4.25, 0.36, 0.32)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, beam_m * tr(0.0, 0.26, 0.0, 4.10, 0.10, 0.40)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, beam_m * tr(0.0, -0.26, 0.0, 4.10, 0.10, 0.40)).pbr(0.86, 0.22));
+        // West massive upright high-pressure steam cylinder + plunging brass piston rod + billowing exhaust
+        let wx_cyl = wb_x - 1.85;
+        let w_tip_y = 7.95 - wb_rock * 1.85;
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(wx_cyl, 5.50, wb_z, 1.32, 1.95, 1.32)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(wx_cyl, 4.72, wb_z, 0.68, 0.42, 0.68)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(wx_cyl, 6.42, wb_z, 0.68, 0.42, 0.68)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(wx_cyl, (w_tip_y + 5.85) * 0.5, wb_z, 0.22, (w_tip_y - 5.45).max(0.8), 0.22)).pbr(0.88, 0.18));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(wx_cyl - 0.72, 6.15, wb_z - 0.35, 0.26, 1.95, 0.26)).pbr(0.62, 0.36));
+        for k in 0..14 {
+            let p = ((t * 0.52 + k as f32 / 14.0) % 1.0).clamp(0.0, 1.0);
+            let pos = Vec3::new(wx_cyl - 0.72, 7.12 + p.powf(0.85) * 4.0, wb_z - 0.35)
+                + wind * (p * p * 3.3)
+                + Vec3::new((t * 0.8 + k as f32).sin() * 0.32 * p, 0.0, (t * 0.7 + k as f32 * 1.4).cos() * 0.32 * p);
+            let sz = 0.78 + p * 2.75;
+            let alpha = steam_env(p) * 0.46;
+            push_steam_puff(&mut draws, pos, sz, [0.96, 0.94, 0.91], alpha, p * 2.7 + k as f32 * 0.8, p, 33.1 + k as f32 * 2.1, 1.30);
+        }
+        // East massive 2.1m spinning iron/brass flywheel + articulated brass connecting rod (clears plinth top 4.56!)
+        let ex_fw = wb_x + 1.85;
+        let e_tip_y = 7.95 + wb_rock * 1.85;
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(ex_fw, 5.28, wb_z + 0.55, 0.48, 1.48, 0.48)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Gear16, TexId::Brass, trr(ex_fw, 6.02, wb_z, Quat::from_rotation_z(-t * 2.2), 1.38, 1.38, 0.45)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(ex_fw, (e_tip_y + 6.02) * 0.5, wb_z + 0.30, Quat::from_rotation_z((t * 2.2).cos() * 0.14), 0.14, (e_tip_y - 5.82).max(1.0), 0.14)).pbr(0.88, 0.20));
+
+        // 4 Walkable Flush Brass Floor Steam Grates emitting curling volumetric steam plumes
+        for (gi, &(gx, gz)) in [(-5.2_f32, 4.8_f32), (5.2, 4.8), (-5.6, -4.8), (5.6, -4.8)].iter().enumerate() {
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(gx, 4.08, gz, 1.28, 0.05, 1.28)).pbr(0.76, 0.36));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, tr(gx, 4.09, gz, 1.02, 0.02, 1.02)).color(1.0, 0.56, 0.18, 1.0).emissive(1.0, 0.48, 0.12, 1.1).unlit());
+            for bar in 0..4 {
+                let bz = gz - 0.39 + bar as f32 * 0.26;
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(gx, 4.105, bz, 1.18, 0.035, 0.06)).pbr(0.86, 0.22));
+            }
+            for k in 0..10 {
+                let p = ((t * 0.36 + gi as f32 * 0.27 + k as f32 / 10.0) % 1.0).clamp(0.0, 1.0);
+                let warm_tint = [1.0 - p * 0.12, 0.94 - p * 0.04, 0.84 + p * 0.08];
+                let pos = Vec3::new(gx, 4.14 + p.powf(0.88) * 3.7, gz)
+                    + wind * (p * p * 2.0)
+                    + Vec3::new((t * 0.75 + k as f32 * 1.3 + gi as f32).sin() * 0.32 * p, 0.0, (t * 0.65 + gi as f32 + k as f32).cos() * 0.28 * p);
+                let sz = 0.78 + p * 1.98;
+                let alpha = steam_env(p) * 0.44;
+                let seed = 45.0 + gi as f32 * 9.7 + k as f32 * 1.8;
+                draws.push(
+                    DrawCmd::steam(pos, sz, sz, p * 2.1 + k as f32 * 0.9, Vec3::ZERO, 0.0, p, seed, 1.12)
+                        .color(warm_tint[0], warm_tint[1], warm_tint[2], alpha)
+                        .emissive(1.0, 0.48, 0.14, (1.0 - p) * 0.28),
+                );
+            }
+        }
+
+        // Dual Crackling Aether Tesla Induction Coils flanking the North Chasm Drawbridge
+        for &tx in &[-5.6_f32, 5.6_f32] {
+            let tz = -10.8_f32;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(tx, 4.30, tz, 1.55, 0.50, 1.55)).uv_scale(0.5).triplanar());
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(tx, 4.58, tz, 0.72, 0.42, 0.72)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(tx, 6.25, tz, 0.52, 3.85, 0.52)).pbr(0.76, 0.34));
+            for w in 0..5 {
+                let wy = 5.15 + w as f32 * 0.62;
+                draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Copper, tr(tx, wy, tz, 0.48, 0.48, 0.48)).pbr(0.66, 0.34).emissive(0.32, 0.76, 1.0, 0.24 + arc_burst * 0.95));
+            }
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(tx, 8.25, tz, 0.86, 0.95, 0.86)).pbr(0.88, 0.20));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(tx, 8.55, tz, 0.44, 0.44, 0.44)).color(0.62, 0.88, 1.0, 1.0).emissive(0.45, 0.82, 1.0, 1.6 + arc_burst * 3.4).unlit());
+            let fc = (cam_pos.x - tx).atan2(cam_pos.z - tz);
+            draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(tx, 8.55, tz, Quat::from_rotation_y(fc), 2.4 + arc_burst * 1.6, 2.4 + arc_burst * 1.6, 1.0)).color(0.55, 0.84, 1.0, 0.34 + arc_burst * 0.40).emissive(0.42, 0.78, 1.0, 1.3 + arc_burst * 2.2).unlit().translucent());
+        }
+        // Authentic razor-sharp branching fractal Tesla plasma lightning ribbons (midpoint displacement)
+        let lhash = |x: f32| -> f32 { (x.sin() * 43758.5453).fract() * 2.0 - 1.0 };
+        let snoise = |x: f32| -> f32 {
+            let i = x.floor();
+            let f = x - i;
+            let u = f * f * (3.0 - 2.0 * f);
+            lhash(i * 12.9898) * (1.0 - u) + lhash((i + 1.0) * 12.9898) * u
+        };
+        let sharp = |v: f32| -> f32 { v.signum() * v.abs().powf(0.68) };
+        let push_lightning_seg = |draws: &mut Vec<DrawCmd>,
+                                  p0: Vec3,
+                                  p1: Vec3,
+                                  width: f32,
+                                  core_tight: f32,
+                                  glow_col: [f32; 3],
+                                  intensity: f32,
+                                  alpha: f32,
+                                  seed: f32| {
+            let d = p1 - p0;
+            let len = d.length();
+            if len < 0.005 {
+                return;
+            }
+            let y_axis = d / len;
+            let mid = (p0 + p1) * 0.5;
+            let to_cam = (cam_pos - mid).normalize_or(Vec3::Z);
+            let raw_x = y_axis.cross(to_cam);
+            let x_axis = if raw_x.length_squared() < 1e-4 {
+                y_axis.cross(Vec3::Y).normalize_or(Vec3::X)
+            } else {
+                raw_x.normalize()
+            };
+            let z_axis = x_axis.cross(y_axis).normalize_or(Vec3::Z);
+            let h = len + width * 0.68;
+            let model = Mat4::from_cols(
+                (x_axis * width).extend(0.0),
+                (y_axis * h).extend(0.0),
+                z_axis.extend(0.0),
+                mid.extend(1.0),
+            );
+            draws.push(
+                DrawCmd::opaque(MeshId::Plane, TexId::White, model)
+                    .color(1.0, 1.0, 1.0, alpha)
+                    .emissive(glow_col[0], glow_col[1], glow_col[2], intensity)
+                    .pbr(seed, core_tight)
+                    .lightning(),
+            );
+        };
+        let p_left = Vec3::new(-5.6, 8.55, -10.8);
+        let p_right = Vec3::new(5.6, 8.55, -10.8);
+        if arc_f > 0.02 {
+            let r_scale = 0.55 + 0.45 * arc_f;
+            // Primary fractal main bolt (32 segments via 5-level midpoint displacement)
+            let mut main_pts = [Vec3::ZERO; 33];
+            main_pts[0] = p_left;
+            main_pts[32] = p_right;
+            for lvl in 0..5 {
+                let half = 16usize >> lvl;
+                let step = half * 2;
+                let amp_y = 1.45 * 0.56_f32.powi(lvl as i32);
+                let amp_z = 0.52 * 0.56_f32.powi(lvl as i32);
+                let freq_t = 2.0 + lvl as f32 * 2.2;
+                let mut idx = 0usize;
+                while idx < 32 {
+                    let mid_i = idx + half;
+                    let base = (main_pts[idx] + main_pts[idx + step]) * 0.5;
+                    let arch = if lvl == 0 { 0.78 + 0.22 * (t * 2.1).sin() } else { 0.0 };
+                    let dy = sharp(snoise(t * freq_t + mid_i as f32 * 3.71 + lvl as f32 * 13.1)) * amp_y + arch;
+                    let dz = sharp(snoise(t * (freq_t * 0.92) + mid_i as f32 * 5.19 + lvl as f32 * 29.3 + 41.0)) * amp_z;
+                    main_pts[mid_i] = Vec3::new(base.x, base.y + dy, (base.z + dz).clamp(-11.45, -10.15));
+                    idx += step;
+                }
+            }
+            let surge_u = (t * 2.4).fract();
+            for k in 0..32 {
+                let u = (k as f32 + 0.5) / 32.0;
+                let pulse = 1.0 + 0.65 * (-((u - surge_u) * 5.2).powi(2)).exp();
+                push_lightning_seg(
+                    &mut draws,
+                    main_pts[k],
+                    main_pts[k + 1],
+                    0.56 * r_scale,
+                    1.0,
+                    [0.22, 0.68, 1.0],
+                    arc_f * pulse,
+                    arc_f,
+                    k as f32 * 0.73,
+                );
+            }
+
+            // Secondary thinner fractal leader (16 segments via 4-level midpoint displacement)
+            let mut sec_pts = [Vec3::ZERO; 17];
+            sec_pts[0] = p_left;
+            sec_pts[16] = p_right;
+            for lvl in 0..4 {
+                let half = 8usize >> lvl;
+                let step = half * 2;
+                let amp_y = 1.25 * 0.58_f32.powi(lvl as i32);
+                let amp_z = 0.48 * 0.58_f32.powi(lvl as i32);
+                let freq_t = 2.6 + lvl as f32 * 2.5;
+                let mut idx = 0usize;
+                while idx < 16 {
+                    let mid_i = idx + half;
+                    let base = (sec_pts[idx] + sec_pts[idx + step]) * 0.5;
+                    let arch = if lvl == 0 { 0.45 + 0.25 * (t * 2.8 + 1.5).cos() } else { 0.0 };
+                    let dy = sharp(snoise(t * freq_t + mid_i as f32 * 6.31 + lvl as f32 * 19.7 + 103.0)) * amp_y + arch;
+                    let dz = sharp(snoise(t * (freq_t * 1.06) + mid_i as f32 * 4.47 + lvl as f32 * 23.1 + 177.0)) * amp_z;
+                    sec_pts[mid_i] = Vec3::new(base.x, base.y + dy, (base.z + dz).clamp(-11.45, -10.15));
+                    idx += step;
+                }
+            }
+            for k in 0..16 {
+                push_lightning_seg(
+                    &mut draws,
+                    sec_pts[k],
+                    sec_pts[k + 1],
+                    0.34 * r_scale,
+                    0.65,
+                    [0.42, 0.52, 1.0],
+                    arc_f * 0.85,
+                    arc_f * 0.88,
+                    31.0 + k as f32 * 1.13,
+                );
+            }
+
+            // Multi-generation branching Lichtenberg forks (6 main forks + sub-twigs off seg 1)
+            for (fi, &vi) in [5usize, 9, 13, 18, 22, 27].iter().enumerate() {
+                let fseed = fi as f32 * 13.7;
+                let fv = (0.5 + 0.5 * snoise(t * 3.0 + fseed)).powf(1.3) * arc_f;
+                if fv < 0.08 {
+                    continue;
+                }
+                let mut cur = main_pts[vi];
+                let mut bdir = Vec3::new(
+                    sharp(snoise(t * 2.1 + fseed + 2.1)) * 0.65,
+                    if fi % 2 == 0 { 0.85 } else { -0.82 } + snoise(t * 1.6 + fseed + 5.7) * 0.45,
+                    snoise(t * 2.2 + fseed + 9.3) * 0.35,
+                ).normalize_or(Vec3::Y);
+                for seg in 0..4 {
+                    let seg_len = (0.54 - seg as f32 * 0.08) * (0.45 + 0.55 * fv);
+                    let jit = Vec3::new(
+                        sharp(snoise(t * 4.5 + fseed + seg as f32 * 7.1 + 1.0)) * 0.52,
+                        sharp(snoise(t * 4.5 + fseed + seg as f32 * 9.3 + 2.0)) * 0.48,
+                        snoise(t * 3.8 + fseed + seg as f32 * 11.1 + 3.0) * 0.22,
+                    );
+                    let nxt = cur + (bdir + jit).normalize_or(Vec3::Y) * seg_len;
+                    let clamped_nxt = Vec3::new(nxt.x, nxt.y, nxt.z.clamp(-11.45, -10.15));
+                    let w = (0.30 - seg as f32 * 0.055) * r_scale;
+                    let cw = 0.65 - seg as f32 * 0.10;
+                    let inten = fv * (0.95 - seg as f32 * 0.18);
+                    push_lightning_seg(&mut draws, cur, clamped_nxt, w, cw, [0.26, 0.66, 1.0], inten, fv, 64.0 + fseed + seg as f32);
+
+                    // Second-generation sub-twig branching off segment 1
+                    if seg == 1 {
+                        let mut sub_cur = clamped_nxt;
+                        let mut sub_dir = (bdir + Vec3::new(sharp(snoise(t * 3.4 + fseed + 41.0)) * 0.85, snoise(t * 2.9 + fseed + 53.0) * 0.55, 0.18)).normalize_or(Vec3::Y);
+                        for sub_s in 0..2 {
+                            let s_len = (0.36 - sub_s as f32 * 0.10) * (0.5 + 0.5 * fv);
+                            let s_jit = Vec3::new(
+                                sharp(snoise(t * 5.2 + fseed + sub_s as f32 * 9.7 + 71.0)) * 0.48,
+                                sharp(snoise(t * 5.2 + fseed + sub_s as f32 * 11.3 + 83.0)) * 0.42,
+                                0.08,
+                            );
+                            let s_nxt = sub_cur + (sub_dir + s_jit).normalize_or(Vec3::Y) * s_len;
+                            let s_clamped = Vec3::new(s_nxt.x, s_nxt.y, s_nxt.z.clamp(-11.45, -10.15));
+                            let sw = (if sub_s == 0 { 0.16 } else { 0.10 }) * r_scale;
+                            push_lightning_seg(&mut draws, sub_cur, s_clamped, sw, 0.40, [0.34, 0.58, 1.0], fv * (0.68 - sub_s as f32 * 0.22), fv * 0.85, 92.0 + fseed + sub_s as f32);
+                            sub_cur = s_clamped;
+                            sub_dir = (sub_dir + s_jit * 0.5).normalize_or(Vec3::Y);
+                        }
+                    }
+
+                    cur = clamped_nxt;
+                    bdir = (bdir + jit * 0.55).normalize_or(Vec3::Y);
+                }
+            }
+
+            // Subtle wide atmospheric electric aura behind razor-thin fractal filaments
+            for &k in &[4usize, 10, 16, 22, 28] {
+                let p = main_pts[k];
+                let u = k as f32 / 32.0;
+                let a_sz = (2.6 + 0.6 * (1.0 - (u * 2.0 - 1.0).powi(2))) * r_scale;
+                let fc = (cam_pos.x - p.x).atan2(cam_pos.z - p.z);
+                draws.push(
+                    DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(p.x, p.y, p.z, Quat::from_rotation_y(fc), a_sz, a_sz, 1.0))
+                        .color(0.18, 0.58, 1.0, 0.16 * arc_f)
+                        .emissive(0.18, 0.58, 1.0, 1.8 * arc_f)
+                        .unlit()
+                        .translucent(),
+                );
+            }
+        }
+        // Branching crown brush-discharge streamers leaping off both brass toroid rims (always active)
+        for (ci, &tx) in [-5.6_f32, 5.6_f32].iter().enumerate() {
+            for bi in 0..3 {
+                let s = ci as f32 * 37.3 + bi as f32 * 19.1;
+                let ang = snoise(t * 3.4 + s) * PI;
+                let mut cur = Vec3::new(tx + ang.cos() * 0.74, 8.32, -10.8 + ang.sin() * 0.42);
+                let mut sdir = Vec3::new(ang.cos(), 0.58 + (0.5 + 0.5 * snoise(t * 4.1 + s + 2.3)) * 0.5, ang.sin() * 0.4).normalize_or(Vec3::Y);
+                let b_int = (0.48 + 0.44 * (0.5 + 0.5 * snoise(t * 5.2 + s))) * (0.68 + 0.32 * arc_f);
+                for seg in 0..3 {
+                    let slen = 0.28 - seg as f32 * 0.05;
+                    let jit = Vec3::new(
+                        sharp(snoise(t * 6.2 + s + seg as f32 * 5.7 + 4.1)) * 0.48,
+                        sharp(snoise(t * 5.8 + s + seg as f32 * 7.3 + 5.2)) * 0.42,
+                        snoise(t * 5.1 + s + seg as f32 * 9.1 + 6.7) * 0.22,
+                    );
+                    let nxt = cur + (sdir + jit).normalize_or(Vec3::Y) * slen;
+                    let w = match seg { 0 => 0.22, 1 => 0.14, _ => 0.09 };
+                    let cw = match seg { 0 => 0.55, 1 => 0.45, _ => 0.35 };
+                    push_lightning_seg(&mut draws, cur, nxt, w, cw, [0.28, 0.68, 1.0], b_int * (1.0 - seg as f32 * 0.20), 0.92, 120.0 + s + seg as f32);
+                    cur = nxt;
+                    sdir = (sdir + jit * 0.5).normalize_or(Vec3::Y);
+                }
+            }
+        }
+
+        // Grand Victorian Chronometer Clock & Swinging Pendulum Kiosk at (6.8, 4.05, 8.8)
+        let ck_x = 6.8_f32;
+        let ck_z = 8.8_f32;
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, tr(ck_x, 4.28, ck_z, 2.1, 0.48, 2.1)).uv_scale(0.6).triplanar());
+        for &(ox, oz) in &[(-0.78_f32, -0.78_f32), (0.78, -0.78), (-0.78, 0.78), (0.78, 0.78)] {
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(ck_x + ox, 5.98, ck_z + oz, 0.16, 3.35, 0.16)).pbr(0.86, 0.22));
+        }
+        // Swinging giant brass pendulum visible inside open clockwork chamber
+        let pend_a = (t * 2.1).sin() * 0.28;
+        let pend_m = Mat4::from_translation(Vec3::new(ck_x, 7.45, ck_z)) * Mat4::from_rotation_z(pend_a);
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, pend_m * tr(0.0, -1.25, 0.0, 0.07, 2.5, 0.07)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Disc, TexId::Brass, pend_m * tr(0.0, -2.42, 0.04, 0.78, 0.78, 1.0)).pbr(0.88, 0.18));
+        draws.push(DrawCmd::opaque(MeshId::Disc, TexId::Brass, pend_m * trr(0.0, -2.42, -0.04, Quat::from_rotation_y(PI), 0.78, 0.78, 1.0)).pbr(0.88, 0.18));
+        // Exposed mechanical tick-tock escapement gears (exact pitch-radius sum = 0.98m for clean meshing!)
+        let tf = (t * 2.0).fract();
+        let t_ease = (tf / 0.25).clamp(0.0, 1.0);
+        let tick = (t * 2.0).floor() + t_ease * t_ease * (3.0 - 2.0 * t_ease);
+        draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, trr(ck_x - 0.50, 7.12, ck_z + 0.36, Quat::from_rotation_z(tick * 0.26), 0.46, 0.46, 0.24)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Gear16, TexId::Copper, trr(ck_x + 0.48, 7.12, ck_z + 0.36, Quat::from_rotation_z(-tick * 0.195 + 0.15), 0.60, 0.60, 0.24)).pbr(0.66, 0.34));
+        // Upper brass clock housing + double-sided parchment faces + 12 hour ticks + live hands + cupola
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(ck_x, 8.42, ck_z, 1.92, 1.75, 1.18)).pbr(0.84, 0.24));
+        for &(face_z, face_rot) in &[(0.62_f32, Quat::IDENTITY), (-0.62_f32, Quat::from_rotation_y(PI))] {
+            let f_dir = if face_z > 0.0 { 1.0_f32 } else { -1.0_f32 };
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(ck_x, 8.42, ck_z + face_z, Quat::from_rotation_x(FRAC_PI_2), 0.72, 0.65, 0.72)).pbr(0.88, 0.20));
+            draws.push(DrawCmd::opaque(MeshId::Disc, TexId::White, trr(ck_x, 8.42, ck_z + face_z - 0.01 * f_dir, face_rot, 1.38, 1.38, 1.0)).color(0.95, 0.90, 0.76, 1.0).emissive(1.0, 0.88, 0.62, 0.32).unlit());
+            let fm = Mat4::from_translation(Vec3::new(ck_x, 8.42, ck_z + face_z + 0.03 * f_dir)) * Mat4::from_quat(face_rot);
+            // 12 crisp iron hour tick marks around each clock dial
+            for hr in 0..12 {
+                let ha = (hr as f32 / 12.0) * TAU;
+                let t_len = if hr % 3 == 0 { 0.14_f32 } else { 0.09_f32 };
+                let t_wid = if hr % 3 == 0 { 0.042_f32 } else { 0.026_f32 };
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, fm * Mat4::from_rotation_z(-ha) * tr(0.0, 0.56, 0.0, t_wid, t_len, 0.02)).color(0.14, 0.09, 0.05, 1.0));
+            }
+            // Live sweeping brass second hand + minute + hour hands
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, fm * Mat4::from_rotation_z(-(t * 0.008)) * tr(0.0, 0.16, 0.0, 0.06, 0.36, 0.03)).color(0.12, 0.08, 0.04, 1.0));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, fm * Mat4::from_rotation_z(-(t * 0.06)) * tr(0.0, 0.24, 0.01, 0.045, 0.50, 0.03)).color(0.12, 0.08, 0.04, 1.0));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, fm * Mat4::from_rotation_z(-tick * (TAU / 60.0)) * tr(0.0, 0.26, 0.02, 0.022, 0.54, 0.025)).pbr(0.88, 0.18));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Copper, tr(ck_x, 9.88, ck_z, 2.35, 1.35, 2.35)).pbr(0.56, 0.42));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(ck_x, 10.68, ck_z, 0.22, 0.22, 0.22)).pbr(0.88, 0.20));
+
+        // Gas Streetlamps with ornate brass lantern cages + HDR bloom halos
+        for &(lx, lz) in &[
+            (-3.1, 34.0), (3.1, 34.0), (-3.1, 25.0), (3.1, 25.0),
+            (-3.4, 13.5), (3.4, 13.5), (-9.5, 5.8), (9.5, 5.8),
+            (-21.0, 0.1), (21.0, 0.1), (-12.8, -8.8), (11.8, -11.8),
+            (-3.8, -12.8), (3.8, -12.8), (-5.5, -34.5), (5.5, -34.5),
+        ] {
+            let y = get_terrain_height(lx, lz, false);
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(lx, y + 0.18, lz, 0.42, 0.36, 0.42)).pbr(0.76, 0.34));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(lx, y + 1.9, lz, 0.16, 3.2, 0.16)).pbr(0.76, 0.34));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(lx, y + 3.5, lz, 0.36, 0.12, 0.36)).pbr(0.86, 0.22));
+            for c_ang in [0.0_f32, FRAC_PI_2, PI, -FRAC_PI_2] {
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(lx + c_ang.cos() * 0.21, y + 3.82, lz + c_ang.sin() * 0.21, 0.03, 0.56, 0.03)).pbr(0.86, 0.22));
+            }
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(lx, y + 3.82, lz, 0.26, 0.34, 0.26)).color(1.0, 0.86, 0.48, 1.0).emissive(1.0, 0.68, 0.22, 2.1).unlit());
+            let face_cam = (cam_pos.x - lx).atan2(cam_pos.z - lz);
+            draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(lx, y + 3.82, lz, Quat::from_rotation_y(face_cam), 2.3, 2.3, 1.0)).color(1.0, 0.70, 0.24, 0.36).emissive(1.0, 0.66, 0.20, 0.85).unlit().translucent());
+            draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Brass, tr(lx, y + 4.16, lz, 0.56, 0.28, 0.56)).pbr(0.86, 0.24));
+        }
+
+        // Sagging overhead catenary brass power cables linking plaza & causeways
+        for &(x1, z1, x2, z2, y) in &[
+            (-3.1_f32, 34.0_f32, -3.1_f32, 25.0_f32, 5.2_f32),
+            (3.1, 34.0, 3.1, 25.0, 5.2),
+            (-9.5, 5.8, -17.25, 6.2, 8.2),
+            (9.5, 5.8, 17.25, 6.2, 8.2),
+        ] {
+            let span = (x2 - x1).hypot(z2 - z1);
+            let yaw = -(z2 - z1).atan2(x2 - x1);
+            draws.push(DrawCmd::opaque(MeshId::Catenary, TexId::Brass, trr((x1 + x2) * 0.5, y, (z1 + z2) * 0.5, Quat::from_rotation_y(yaw), span, span * 0.45, 1.0)).pbr(0.84, 0.28));
+        }
+
+        // Continuous ornamental Victorian brass balustrades on Central Plaza perimeter arcs
+        let rail_arcs: &[&[f32]] = &[&[0.68, 0.92, 1.16], &[1.98, 2.22, 2.46]];
+        for arc in rail_arcs {
+            for (idx, &ang) in arc.iter().enumerate() {
+                let bx = ang.cos() * 13.0;
+                let bz = ang.sin() * 13.0;
+                draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(bx, 4.5, bz, 0.16, 0.9, 0.16)).pbr(0.76, 0.34));
+                draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(bx, 5.02, bz, 0.22, 0.22, 0.22)).pbr(0.86, 0.22));
+                if idx + 1 < arc.len() {
+                    let a2 = arc[idx + 1];
+                    let nx = a2.cos() * 13.0;
+                    let nz = a2.sin() * 13.0;
+                    let span = (nx - bx).hypot(nz - bz);
+                    let yaw = -(nz - bz).atan2(nx - bx);
+                    draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr((bx + nx) * 0.5, 4.86, (bz + nz) * 0.5, Quat::from_rotation_y(yaw), span, 0.08, 0.09)).pbr(0.86, 0.22));
+                    draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr((bx + nx) * 0.5, 4.50, (bz + nz) * 0.5, Quat::from_rotation_y(yaw), span, 0.06, 0.06)).pbr(0.76, 0.36));
+                }
+            }
+        }
+
+        // Organic Mossy Coastal Boulders (triplanar basalt rock, placed cleanly off walkable paths)
+        for &(bx, bz, sx, sy, sz, ry) in &[
+            (-9.5_f32, 19.5_f32, 3.8_f32, 2.8_f32, 3.4_f32, 0.4_f32), (9.2, 18.8, 4.2, 2.4, 3.2, 1.2),
+            (-14.5, 15.2, 4.5, 3.2, 3.8, 2.1), (15.0, 14.5, 3.9, 2.9, 3.5, 0.8),
+            (-7.8, 25.5, 2.8, 2.0, 2.6, 1.7), (7.6, 26.2, 3.0, 2.2, 2.5, 2.5),
+            (-12.0, -18.5, 3.4, 2.8, 3.0, 0.3), (12.2, -18.0, 3.2, 2.6, 2.8, 1.9),
+            (-36.0, 16.5, 4.6, 3.4, 4.0, 0.9), (36.8, 16.2, 4.8, 3.2, 4.2, 2.2),
+            (-42.5, 4.2, 5.2, 3.8, 4.4, 1.1), (42.8, 4.0, 5.0, 3.6, 4.2, 0.5),
+            (-11.5, -34.0, 4.2, 3.0, 3.6, 1.5), (11.8, -33.5, 4.0, 2.9, 3.4, 2.7),
+            (-6.5, -52.5, 4.8, 3.5, 4.2, 0.6), (7.0, -52.0, 4.6, 3.2, 3.8, 1.8),
+            (-28.0, -32.0, 5.4, 4.0, 4.6, 2.0), (26.5, -28.5, 4.8, 3.4, 4.2, 0.2),
+        ] {
+            let y_c = get_terrain_height(bx, bz, false);
+            let r_s = sx.max(sz) * 0.25;
+            let y_min = y_c
+                .min(get_terrain_height(bx + r_s, bz, false))
+                .min(get_terrain_height(bx - r_s, bz, false))
+                .min(get_terrain_height(bx, bz + r_s, false))
+                .min(get_terrain_height(bx, bz - r_s, false))
+                .max(-0.6);
+            draws.push(DrawCmd::opaque(MeshId::Boulder, TexId::CliffRock, trr(bx, y_min + sy * 0.16, bz, Quat::from_rotation_y(ry), sx, sy, sz)).uv_scale(0.32).pbr(0.02, 0.88).triplanar());
+        }
+
+        // Realistic layered Coastal Spruce/Cedar Trees (root flare + 6 staggered feathery drooping bough whorls)
+        for &(tx, tz, sc) in &[
+            (-13.5_f32, 11.5_f32, 1.15_f32), (12.8, 10.2, 1.0), (-26.5, -9.5, 1.25), (26.0, -10.5, 1.1),
+            (-36.5, -6.5, 1.3), (38.0, 13.5, 1.2), (-16.0, -32.5, 1.25), (16.5, -31.5, 1.15),
+            (-9.5, -49.0, 1.35), (9.8, -48.0, 1.1), (-40.5, 11.5, 1.05), (40.5, -3.5, 1.2),
+        ] {
+            let y = get_terrain_height(tx, tz, false).max(0.2);
+            draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Wood, tr(tx, y + 0.65 * sc, tz, 0.92 * sc, 1.6 * sc, 0.92 * sc)).pbr(0.0, 0.92));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Wood, tr(tx, y + 2.4 * sc, tz, 0.42 * sc, 4.8 * sc, 0.42 * sc)).pbr(0.0, 0.90));
+            for (tier, &(dy, rad, ht, rot_y, tint)) in [
+                (2.2_f32, 4.1_f32, 2.0_f32, 0.0_f32, 0.62_f32),
+                (3.1, 3.6, 1.9, 0.62, 0.70),
+                (4.0, 3.0, 1.8, 1.38, 0.78),
+                (4.85, 2.45, 1.75, 2.15, 0.86),
+                (5.65, 1.85, 1.65, 2.92, 0.94),
+                (6.45, 1.20, 1.65, 3.74, 1.02),
+            ].iter().enumerate() {
+                let sway = (t * 0.7 + tx * 0.2 + tier as f32).sin() * 0.022;
+                draws.push(
+                    DrawCmd::opaque(
+                        MeshId::PineCanopy,
+                        TexId::Foliage,
+                        trr(tx, y + dy * sc, tz, Quat::from_rotation_y(rot_y + tx * 0.37) * Quat::from_rotation_z(sway), rad * sc, ht * sc, rad * sc),
+                    )
+                    .color(tint * 0.92, tint * 1.04, tint * 1.02, 1.0)
+                    .uv_scale(2.5)
+                    .pbr(0.0, 0.92),
+                );
+            }
+        }
+        // Low windswept coastal shrubs & heather bushes (placed off walkable paths)
+        for &(sx, sz, rad, ht, ry, r_t, g_t, b_t) in &[
+            (-8.5_f32, 17.5_f32, 1.9_f32, 0.85_f32, 0.2_f32, 0.76_f32, 0.92_f32, 0.70_f32),
+            (8.2, 16.8, 1.7, 0.75, 1.1, 0.82, 0.88, 0.68),
+            (-11.2, 14.5, 2.1, 0.95, 2.0, 0.68, 0.84, 0.66),
+            (11.6, 13.8, 1.8, 0.82, 0.7, 0.88, 0.76, 0.82), // heather tint
+            (-15.5, 11.8, 2.2, 0.98, 1.5, 0.72, 0.88, 0.66),
+            (15.2, 11.2, 2.0, 0.88, 2.4, 0.78, 0.90, 0.70),
+            (-10.8, 21.8, 1.6, 0.72, 0.5, 0.86, 0.74, 0.78),
+            (10.6, 21.2, 1.8, 0.78, 1.9, 0.72, 0.86, 0.65),
+            (-13.8, -12.5, 2.0, 0.90, 0.8, 0.70, 0.85, 0.64),
+            (13.8, -11.5, 1.9, 0.86, 2.1, 0.82, 0.84, 0.68),
+            (-19.5, -10.5, 2.1, 0.92, 1.2, 0.88, 0.72, 0.80),
+            (19.2, -9.8, 2.2, 0.95, 0.3, 0.74, 0.88, 0.66),
+            (-26.0, 13.5, 2.4, 1.05, 1.7, 0.70, 0.86, 0.65),
+            (25.8, 13.2, 2.3, 0.98, 2.8, 0.84, 0.76, 0.78),
+            (-32.5, 15.2, 2.0, 0.90, 0.6, 0.72, 0.85, 0.66),
+            (33.2, 15.0, 2.2, 0.94, 1.4, 0.78, 0.90, 0.68),
+            (-38.0, -3.5, 2.1, 0.88, 2.5, 0.68, 0.84, 0.64),
+            (38.5, -5.5, 2.2, 0.95, 0.9, 0.86, 0.74, 0.78),
+            (-14.2, -29.8, 2.0, 0.85, 1.8, 0.74, 0.86, 0.66),
+            (14.5, -28.8, 1.9, 0.82, 2.7, 0.80, 0.88, 0.70),
+            (-9.2, -37.2, 1.8, 0.78, 0.4, 0.72, 0.85, 0.66),
+            (9.5, -36.8, 1.9, 0.84, 1.6, 0.86, 0.74, 0.80),
+            (-10.5, -45.5, 2.3, 1.02, 2.2, 0.70, 0.84, 0.64),
+            (10.8, -45.0, 2.2, 0.96, 1.0, 0.78, 0.90, 0.68),
+            (-24.5, -30.5, 2.5, 1.10, 0.1, 0.72, 0.86, 0.64),
+            (24.8, -25.8, 2.3, 1.02, 1.3, 0.86, 0.76, 0.80),
+        ] {
+            let y_c = get_terrain_height(sx, sz, false);
+            let r_s = rad * 0.36;
+            let y_n = get_terrain_height(sx, sz - r_s, false);
+            let y_s = get_terrain_height(sx, sz + r_s, false);
+            let y_e = get_terrain_height(sx + r_s, sz, false);
+            let y_w = get_terrain_height(sx - r_s, sz, false);
+            let y_min = y_c.min(y_n).min(y_s).min(y_e).min(y_w);
+            let y_max = y_c.max(y_n).max(y_s).max(y_e).max(y_w);
+            // Skip shrubs on steep cliff faces so none ever overhang into empty air
+            if y_min < 0.2 || (y_max - y_min) > 0.95 {
+                continue;
+            }
+            draws.push(
+                DrawCmd::opaque(MeshId::PineCanopy, TexId::Foliage, trr(sx, y_min + ht * 0.14, sz, Quat::from_rotation_y(ry), rad, ht, rad))
+                    .color(r_t, g_t, b_t, 1.0)
+                    .uv_scale(2.0)
+                    .pbr(0.0, 0.94),
+            );
+        }
+        // Sculpted wind-eroded distant basalt sea-stacks
+        for &(rx, rz, rad, ht, ry) in &[
+            (-58.0_f32, -32.0_f32, 21.0_f32, 29.0_f32, 0.4_f32),
+            (62.0, -26.0, 25.0, 34.0, 1.7),
+            (-48.0, 36.0, 16.0, 21.0, 2.5),
+            (52.0, 34.0, 19.0, 25.0, 0.9),
+            (18.0, -68.0, 28.0, 38.0, 1.2),
+            (-26.0, -66.0, 23.0, 31.0, 2.9),
+        ] {
+            draws.push(DrawCmd::opaque(MeshId::SeaStack, TexId::CliffRock, trr(rx, ht * 0.36 - 3.5, rz, Quat::from_rotation_y(ry), rad, ht, rad * 0.88)).uv_scale(0.12).pbr(0.0, 0.94).triplanar());
+        }
+
+        // Journal Lecterns
+        let lecterns = [
+            (0usize, 2.3, 29.0, -0.35),
+            (1, -28.4, -1.2, 1.05),
+            (2, 28.4, 8.9, -2.2),
+            (3, 21.8, -20.8, -0.6),
+        ];
+        for (pid, lx, lz, ry) in lecterns {
+            let y = get_terrain_height(lx, lz, false);
+            let act = InteractAction::CollectPage(pid);
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(lx, y + 0.52, lz, 0.38, 1.05, 0.38)).pbr(0.8, 0.3));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, trr(lx, y + 1.12, lz, Quat::from_rotation_y(ry) * Quat::from_rotation_x(0.42), 0.68, 0.06, 0.52)));
+            draws.push(hl(DrawCmd::opaque(MeshId::Box, TexId::White, trr(lx, y + 1.17, lz, Quat::from_rotation_y(ry) * Quat::from_rotation_x(0.42), 0.5, 0.02, 0.38)).color(0.96, 0.90, 0.74, 1.0).emissive(1.0, 0.78, 0.4, 0.42), act));
+            if !state.collected_pages[pid] {
+                draws.push(DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(lx, y + 1.56 + (t * 2.6).sin() * 0.1, lz, Quat::from_rotation_y(t * 1.8), 0.18, 0.18, 0.18)).color(1.0, 0.88, 0.54, 1.0).emissive(1.0, 0.85, 0.45, 1.6).unlit());
+            }
+        }
+
+        // 5. BOILER FOUNDRY (-32, 4.05, 4)
+        let f_orig = Vec3::new(-32.0, 4.05, 4.0);
+        for i in 0..14 {
+            let a = (i as f32 / 14.0) * TAU;
+            if a.cos() > 0.72 { continue; }
+            let wp = f_orig + Vec3::new(a.cos() * 9.0, 3.2, a.sin() * 9.0);
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brick, trr(wp.x, wp.y, wp.z, Quat::from_rotation_y(-a), 0.95, 6.4, 4.1)).uv_scale(1.5));
+            // Recessed glowing amber arched foundry windows on alternating bays
+            if i == 3 || i == 5 || i == 9 || i == 11 {
+                let win_p = f_orig + Vec3::new(a.cos() * 9.02, 3.7, a.sin() * 9.02);
+                let wrot = Quat::from_rotation_y(-a);
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr(win_p.x, win_p.y, win_p.z, wrot, 1.06, 2.35, 1.55)).pbr(0.76, 0.36));
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, trr(win_p.x, win_p.y, win_p.z, wrot, 1.12, 2.02, 1.24)).color(1.0, 0.56, 0.16, 1.0).emissive(1.0, 0.48, 0.10, 1.9 * hearth_flicker).unlit());
+                // Iron window mullions
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr(win_p.x, win_p.y, win_p.z, wrot, 1.18, 2.08, 0.08)).pbr(0.76, 0.36));
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr(win_p.x, win_p.y, win_p.z, wrot, 1.18, 0.08, 1.32)).pbr(0.76, 0.36));
+            }
+        }
+        // Stone cornice, riveted brass crown ring & arched cast-iron skylight roof trusses
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Stone, tr(f_orig.x, f_orig.y + 6.45, f_orig.z, 9.05, 3.2, 9.05)).uv_scale(0.35).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(f_orig.x, f_orig.y + 6.72, f_orig.z, 9.12, 1.25, 9.12)).pbr(0.84, 0.26));
+        for k in 0..4 {
+            let ta = (k as f32 / 4.0) * PI;
+            draws.push(DrawCmd::opaque(MeshId::TorusHalf, TexId::Iron, trr(f_orig.x, f_orig.y + 6.55, f_orig.z, Quat::from_rotation_y(ta), 9.0, 5.2, 9.0)).pbr(0.76, 0.34));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(f_orig.x, f_orig.y + 11.68, f_orig.z, 1.85, 1.25, 1.85)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(f_orig.x + 8.6, f_orig.y + 3.4, f_orig.z - 2.9, 0.95, 6.8, 0.95)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(f_orig.x + 8.6, f_orig.y + 3.4, f_orig.z + 2.9, 0.95, 6.8, 0.95)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(f_orig.x + 8.6, f_orig.y + 6.2, f_orig.z, 0.46, 0.42, 6.4)).pbr(0.84, 0.25));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(f_orig.x + 8.82, f_orig.y + 6.2, f_orig.z, 0.16, 1.35, 4.92)).pbr(0.72, 0.38));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignFoundry, trr(f_orig.x + 8.94, f_orig.y + 6.2, f_orig.z, Quat::from_rotation_y(FRAC_PI_2), 4.8, 1.25, 1.0)).unlit());
+        // Smokestacks & boiler drum (triplanar eliminates vertical UV wrap seams!)
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(f_orig.x - 3.0, f_orig.y + 5.75, f_orig.z - 2.5, 1.5, 11.5, 1.5)).uv_scale(0.42).pbr(0.62, 0.38).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(f_orig.x - 5.0, f_orig.y + 6.1, f_orig.z + 2.5, 1.6, 12.2, 1.6)).uv_scale(0.42).pbr(0.62, 0.38).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, trr(f_orig.x - 4.6, f_orig.y + 2.8, f_orig.z, Quat::from_rotation_x(FRAC_PI_2), 4.2, 7.6, 4.2)).uv_scale(0.40).pbr(0.58, 0.42).triplanar());
+        // Exposed overhead brass steam pipes lifted above header bar connecting boiler drum to the 3 gauges
+        for i in 0..3 {
+            let gz = f_orig.z + (i as f32 - 1.0) * 2.5;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(f_orig.x - 4.6, f_orig.y + 5.38, gz, 0.32, 1.02, 0.32)).pbr(0.84, 0.25));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(f_orig.x - 4.6, f_orig.y + 5.85, gz, 0.40, 0.40, 0.40)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(f_orig.x - 2.61, f_orig.y + 5.85, gz, Quat::from_rotation_z(FRAC_PI_2), 0.30, 4.10, 0.30)).pbr(0.84, 0.25));
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(f_orig.x - 2.55, f_orig.y + 5.85, gz, Quat::from_rotation_z(FRAC_PI_2), 0.24, 0.90, 0.24)).pbr(0.86, 0.20));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(f_orig.x - 0.62, f_orig.y + 5.26, gz, 0.30, 1.24, 0.30)).pbr(0.84, 0.25));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(f_orig.x - 0.62, f_orig.y + 5.85, gz, 0.38, 0.38, 0.38)).pbr(0.86, 0.22));
+        }
+        // Spinning brass 4-blade wind-vane / anemometer atop the Foundry skylight ring
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(f_orig.x, f_orig.y + 12.15, f_orig.z, 0.14, 1.1, 0.14)).pbr(0.76, 0.34));
+        for b in 0..4 {
+            let ba = t * 1.4 + (b as f32) * FRAC_PI_2;
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(f_orig.x + ba.cos() * 0.52, f_orig.y + 12.68, f_orig.z + ba.sin() * 0.52, Quat::from_rotation_y(-ba), 1.05, 0.06, 0.08)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(f_orig.x + ba.cos() * 1.05, f_orig.y + 12.68, f_orig.z + ba.sin() * 1.05, 0.22, 0.22, 0.22)).pbr(0.88, 0.20));
+        }
+        // Boiler drum steam relief whistles continuously venting slender pressurized vertical jets
+        for (wi, &wz) in [-1.6_f32, 1.6_f32].iter().enumerate() {
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(f_orig.x - 4.6, f_orig.y + 5.25, f_orig.z + wz, 0.18, 0.85, 0.18)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(f_orig.x - 4.6, f_orig.y + 5.72, f_orig.z + wz, 0.22, 0.22, 0.22)).pbr(0.88, 0.20));
+            let whistle_pulse = 0.52 + 0.48 * (t * 2.2 + wi as f32 * PI).sin().max(0.0);
+            for k in 0..6 {
+                let u = ((t * 0.62 + wi as f32 * 0.5 + k as f32 / 6.0) % 1.0).clamp(0.0, 1.0);
+                let pos = Vec3::new(f_orig.x - 4.6, f_orig.y + 5.82 + u.powf(0.88) * 3.1, f_orig.z + wz)
+                    + wind * (u * u * 1.65);
+                let w_sz = 0.34 + u * 1.18;
+                let h_sz = 0.78 + u * 1.38;
+                let stretch = (1.0 - u) * 0.88;
+                let alpha = steam_env(u) * 0.64 * whistle_pulse;
+                push_steam_jet(&mut draws, pos, w_sz, h_sz, (Vec3::Y + wind * u * 0.35).normalize(), stretch, [0.97, 0.94, 0.90], alpha, u * 2.4 + wz, u, 61.3 + wi as f32 * 5.2 + k as f32 * 1.7, 1.25);
+            }
+        }
+        // Boiler Foundry Interior Heavy Vertical Boiler Drum Pistons (pump faster when solved!)
+        let bp_spd = if state.foundry_solved { 5.8_f32 } else { 2.8_f32 };
+        for (bi, &bz) in [f_orig.z - 2.8, f_orig.z + 2.8].iter().enumerate() {
+            let bst = (t * bp_spd + bi as f32 * PI).sin();
+            let bp_env = 0.55 + 0.45 * (bst * 0.5 + 0.5);
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(f_orig.x - 2.65, f_orig.y + 1.85, bz, 0.96, 1.55, 0.96)).pbr(0.76, 0.34));
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(f_orig.x - 2.65, f_orig.y + 2.58, bz, 0.50, 0.36, 0.50)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(f_orig.x - 2.65, f_orig.y + 3.05 + bst * 0.45, bz, 0.20, 1.65, 0.20)).pbr(0.88, 0.18));
+            for k in 0..5 {
+                let p = ((t * 0.88 + bi as f32 * 0.5 + k as f32 / 5.0) % 1.0).clamp(0.0, 1.0);
+                let pos = Vec3::new(f_orig.x - 2.65, f_orig.y + 3.55 + p.powf(0.86) * 2.5, bz) + wind * (p * p * 1.4);
+                let sz = 0.46 + p * 1.25;
+                let alpha = steam_env(p) * 0.62 * bp_env;
+                push_steam_puff(&mut draws, pos, sz, [0.99, 0.88, 0.72], alpha, p * 2.8 + k as f32, p, 72.5 + bi as f32 * 6.1 + k as f32 * 1.9, 1.22);
+            }
+        }
+        // Foundry Twin-Cylinder Horizontal Steam Compressor outside south of West Causeway (-24.8, 4.05, 9.5)
+        let hc_x = -24.8_f32;
+        let hc_z = 9.5_f32;
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, tr(hc_x, 4.28, hc_z, 3.5, 0.48, 2.3)).uv_scale(0.6).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(hc_x + 1.15, 5.05, hc_z + 0.36, 0.38, 1.12, 0.32)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Gear16, TexId::Brass, trr(hc_x + 1.15, 5.62, hc_z, Quat::from_rotation_z(-t * 3.6), 1.02, 1.02, 0.36)).pbr(0.86, 0.22));
+        for (ci, &cz_off) in [-0.52_f32, 0.52_f32].iter().enumerate() {
+            let cz = hc_z + cz_off;
+            let st = (t * 3.6 + ci as f32 * PI).sin();
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, trr(hc_x - 0.55, 5.62, cz, Quat::from_rotation_z(FRAC_PI_2), 0.76, 1.75, 0.76)).pbr(0.62, 0.36));
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(hc_x + 0.30, 5.62, cz, Quat::from_rotation_z(FRAC_PI_2), 0.40, 0.30, 0.40)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(hc_x + 0.55 + st * 0.45, 5.62, cz, Quat::from_rotation_z(FRAC_PI_2), 0.16, 1.35, 0.16)).pbr(0.88, 0.18));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(hc_x - 1.25, 6.12, cz, 0.18, 0.85, 0.18)).pbr(0.86, 0.22));
+            for k in 0..10 {
+                let p = ((t * 0.74 + ci as f32 * 0.5 + k as f32 / 10.0) % 1.0).clamp(0.0, 1.0);
+                let jet_dir = Vec3::new(-1.0, 0.35, 0.0).normalize().lerp((Vec3::Y + wind * 0.75).normalize(), p * 0.82).normalize();
+                let pos = Vec3::new(hc_x - 1.25 - p * 1.2, 6.52 + p.powf(0.86) * 2.7, cz) + wind * (p * p * 2.35);
+                let w_sz = 0.52 + p * 1.65;
+                let h_sz = 0.92 + p * 1.78;
+                let stretch = (1.0 - p) * 0.80;
+                let alpha = steam_env(p) * 0.44;
+                push_steam_jet(&mut draws, pos, w_sz, h_sz, jet_dir, stretch, [0.96, 0.94, 0.90], alpha, p * 2.5 + k as f32, p, 84.0 + ci as f32 * 4.3 + k as f32 * 1.6, 1.22);
+            }
+        }
+        // Foundry Watt Flyball Governor at (-33.4, 4.05, -0.6) spinning faster when solved
+        let gx = -33.4_f32;
+        let gz_gov = -0.6_f32;
+        let gov_rpm = if state.foundry_solved { 6.5_f32 } else { 2.4_f32 };
+        let gov_ang = t * gov_rpm;
+        let gov_spread = 0.28 + gov_rpm * 0.06;
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(gx, f_orig.y + 0.42, gz_gov, 0.95, 0.85, 0.95)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, trr(gx, f_orig.y + 0.92, gz_gov, Quat::from_rotation_x(FRAC_PI_2) * Quat::from_rotation_z(gov_ang), 0.62, 0.62, 0.26)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(gx, f_orig.y + 1.95, gz_gov, 0.14, 2.25, 0.14)).pbr(0.88, 0.20));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(gx, f_orig.y + 1.75 + gov_spread * 0.55, gz_gov, 0.34, 0.28, 0.34)).pbr(0.86, 0.22));
+        for side in [-1.0_f32, 1.0_f32] {
+            let gm = Mat4::from_translation(Vec3::new(gx, f_orig.y + 2.95, gz_gov))
+                * Mat4::from_rotation_y(gov_ang)
+                * Mat4::from_rotation_z(side * gov_spread);
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, gm * tr(0.0, -0.58, 0.0, 0.07, 1.18, 0.07)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, gm * tr(0.0, -1.18, 0.0, 0.36, 0.36, 0.36)).pbr(0.88, 0.18));
+        }
+        // Roaring deep orange-amber coal hearth recessed behind 6 vertical cast-iron grate bars + wide bloom halo
+        let flicker = 1.0 + (t * 7.2).sin() * 0.08 + (t * 13.7).cos() * 0.04;
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, tr(f_orig.x - 2.65, f_orig.y + 1.4, f_orig.z, 0.45, 1.78, 2.75)).color(1.0, 0.34, 0.05, 1.0).emissive(1.0, 0.32, 0.04, 2.8 * flicker).unlit());
+        for gb in 0..6 {
+            let gz = f_orig.z - 1.15 + gb as f32 * 0.46;
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(f_orig.x - 2.38, f_orig.y + 1.4, gz, 0.09, 1.88, 0.09)).pbr(0.76, 0.36));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(f_orig.x - 2.05, f_orig.y + 1.4, f_orig.z, Quat::from_rotation_y(FRAC_PI_2), 5.6, 4.0, 1.0)).color(1.0, 0.44, 0.08, 0.42).emissive(1.0, 0.36, 0.06, 1.2 * flicker).unlit().translucent());
+        draws.push(DrawCmd::opaque(MeshId::Gear16, TexId::Iron, trr(f_orig.x - 1.5, f_orig.y + 3.6, f_orig.z - 7.2, Quat::from_rotation_z(-t * if state.foundry_solved { 2.6 } else { 0.45 }), 2.8, 2.8, 2.2)).pbr(0.75, 0.38));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(f_orig.x - 0.8, f_orig.y + 4.9, f_orig.z, 1.1, 0.65, 8.8)).pbr(0.72, 0.40));
+        // 3 TRUE CIRCULAR brass-bezeled analog pressure gauges + needles
+        let gauge_texs = [TexId::GaugeAlpha, TexId::GaugeBeta, TexId::GaugeGamma];
+        for i in 0..3 {
+            let gz = f_orig.z + (i as f32 - 1.0) * 2.5;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(f_orig.x - 0.6, f_orig.y + 3.7, gz, Quat::from_rotation_z(FRAC_PI_2), 2.06, 0.28, 2.06)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(f_orig.x - 0.42, f_orig.y + 3.7, gz, Quat::from_rotation_z(FRAC_PI_2), 0.96, 0.9, 0.96)).pbr(0.88, 0.20));
+            draws.push(DrawCmd::opaque(MeshId::Disc, gauge_texs[i], trr(f_orig.x - 0.43, f_orig.y + 3.7, gz, Quat::from_rotation_y(FRAC_PI_2), 1.84, 1.84, 1.0)).unlit());
+            let nrot = Quat::from_rotation_x(self.gauge_angles[i]);
+            let needle_base = Mat4::from_translation(Vec3::new(f_orig.x - 0.37, f_orig.y + 3.7, gz)) * Mat4::from_quat(nrot) * tr(0.0, 0.28, 0.0, 0.04, 0.68, 0.07);
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, needle_base).color(0.12, 0.06, 0.03, 1.0));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(f_orig.x - 0.35, f_orig.y + 3.7, gz, 0.16, 0.16, 0.16)).pbr(0.88, 0.20));
+            // Glossy curved glass dome cover over analog gauge dial
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(f_orig.x - 0.35, f_orig.y + 3.7, gz, 0.18, 1.82, 1.82)).color(0.88, 0.95, 1.0, 0.11).pbr(0.15, 0.06).translucent());
+        }
+        // Manifold rack + 4 valves + plaques
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(f_orig.x + 0.35, f_orig.y + 0.62, f_orig.z, 1.4, 1.25, 8.8)).pbr(0.7, 0.45));
+        let v_texs = [TexId::ValvePlaque0, TexId::ValvePlaque1, TexId::ValvePlaque2, TexId::ValvePlaque3];
+        for i in 0..4 {
+            let vz = f_orig.z + (i as f32 - 1.5) * 2.05;
+            let act = InteractAction::ToggleValve(i);
+            let open = state.foundry_valves[i];
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, trr(f_orig.x + 1.05, f_orig.y + 1.48, vz, Quat::from_rotation_z(FRAC_PI_2), 0.26, 0.55, 0.26)).pbr(0.6, 0.4));
+            let w_m = Mat4::from_translation(Vec3::new(f_orig.x + 1.33, f_orig.y + 1.48, vz)) * Mat4::from_quat(Quat::from_rotation_x(self.valve_rot[i]) * Quat::from_rotation_z(FRAC_PI_2));
+            draws.push(hl(DrawCmd::opaque(MeshId::Torus, TexId::Brass, w_m * Mat4::from_scale(Vec3::splat(0.44))).pbr(0.86, 0.22), act));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(f_orig.x + 1.0, f_orig.y + 1.9, vz, 0.08, 0.52, 0.08)).pbr(0.75, 0.35));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(f_orig.x + 1.0, f_orig.y + 2.2, vz, 0.28, 0.28, 0.28)).color(if open { 0.23 } else { 0.52 }, if open { 0.92 } else { 0.18 }, if open { 0.64 } else { 0.12 }, 1.0).emissive(if open { 0.23 } else { 0.42 }, if open { 0.92 } else { 0.08 }, if open { 0.64 } else { 0.04 }, if open { 2.1 } else { 0.35 }));
+            draws.push(DrawCmd::opaque(MeshId::Plane, v_texs[i], trr(f_orig.x + 1.16, f_orig.y + 0.7, vz, Quat::from_rotation_y(FRAC_PI_2), 1.42, 0.48, 1.0)).unlit());
+            if open {
+                for k in 0..5 {
+                    let p = ((t * 0.82 + i as f32 * 0.29 + k as f32 / 5.0) % 1.0).clamp(0.0, 1.0);
+                    let pos = Vec3::new(f_orig.x + 1.0, f_orig.y + 2.34 + p.powf(0.88) * 2.15, vz) + wind * (p * p * 0.95);
+                    let w_sz = 0.32 + p * 0.82;
+                    let h_sz = 0.68 + p * 0.92;
+                    let stretch = (1.0 - p) * 0.85;
+                    let alpha = steam_env(p) * 0.60;
+                    push_steam_jet(&mut draws, pos, w_sz, h_sz, (Vec3::Y + wind * p * 0.3).normalize(), stretch, [0.96, 0.94, 0.91], alpha, p * 2.8 + i as f32, p, 96.0 + i as f32 * 3.1 + k as f32 * 1.4, 1.20);
+                }
+            }
+        }
+        // Vent Reset lever
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(f_orig.x + 2.4, f_orig.y + 0.5, f_orig.z + 5.2, 0.72, 1.0, 0.72)));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(f_orig.x + 2.4, f_orig.y + 1.35, f_orig.z + 5.2, Quat::from_rotation_z(-0.35), 0.1, 1.0, 0.1)));
+        draws.push(hl(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(f_orig.x + 2.58, f_orig.y + 1.8, f_orig.z + 5.2, 0.28, 0.28, 0.28)).color(0.82, 0.25, 0.18, 1.0), InteractAction::ResetValves));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignVentReset, trr(f_orig.x + 2.86, f_orig.y + 0.62, f_orig.z + 5.2, Quat::from_rotation_y(FRAC_PI_2), 1.18, 0.44, 1.0)).unlit());
+
+        // 6. RESONANCE CONSERVATORY (32, 4.05, 4)
+        let c_orig = Vec3::new(32.0, 4.05, 4.0);
+        for i in 0..8 {
+            let a = (i as f32 / 8.0) * TAU + PI / 8.0;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(c_orig.x + a.cos() * 8.8, c_orig.y + 3.6, c_orig.z + a.sin() * 8.8, 0.72, 7.2, 0.72)).pbr(0.55, 0.42));
+            let mid_a = a + PI / 8.0;
+            if mid_a.cos() >= -0.65 {
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, trr(c_orig.x + mid_a.cos() * 8.1, c_orig.y + 3.2, c_orig.z + mid_a.sin() * 8.1, Quat::from_rotation_y(-mid_a), 0.16, 6.2, 6.1)).color(0.60, 0.94, 0.83, 0.14).translucent());
+            }
+            let rib_a = (i as f32 / 8.0) * TAU;
+            draws.push(DrawCmd::opaque(MeshId::TorusHalf, TexId::Copper, trr(c_orig.x, c_orig.y + 7.05, c_orig.z, Quat::from_rotation_y(rib_a), 8.8, 8.8, 8.8)).pbr(0.55, 0.42));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Copper, trr(c_orig.x, c_orig.y + 7.05, c_orig.z, Quat::IDENTITY, 8.8, 3.2, 8.8)).pbr(0.55, 0.42));
+        // Cupola crown ring & tall brass dome finial seated right at the apex of the 8 vertical dome ribs (y = 7.05 + 8.8 = 15.85)
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(c_orig.x, c_orig.y + 15.72, c_orig.z, 1.35, 1.2, 1.35)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(c_orig.x, c_orig.y + 16.95, c_orig.z, 0.24, 2.5, 0.24)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(c_orig.x, c_orig.y + 18.30, c_orig.z, 0.42, 0.42, 0.42)).pbr(0.88, 0.20));
+        push_prism(&mut draws, Vec3::new(c_orig.x, c_orig.y + 10.6, c_orig.z), 1.8, [0.5, 1.0, 0.85], if state.conservatory_solved { 2.2 } else { 0.35 }, t * if state.conservatory_solved { 2.4 } else { 0.6 }, None);
+        // Suspended emerald-gold crystal chandelier hung seamlessly from the dome apex
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(c_orig.x, c_orig.y + 11.82, c_orig.z, 0.09, 7.85, 0.09)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(c_orig.x, c_orig.y + 7.9, c_orig.z, 1.65, 0.45, 1.65)).pbr(0.86, 0.22));
+        for k in 0..6 {
+            let ca = (k as f32 / 6.0) * TAU + t * 0.15;
+            draws.push(DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(c_orig.x + ca.cos() * 1.65, c_orig.y + 7.65, c_orig.z + ca.sin() * 1.65, Quat::from_rotation_y(ca), 0.30, 0.48, 0.30)).color(0.45, 1.0, 0.78, 1.0).emissive(0.28, 0.92, 0.64, if state.conservatory_solved { 2.2 } else { 1.1 }).unlit());
+        }
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(c_orig.x - 8.84, c_orig.y + 6.2, c_orig.z, 0.16, 1.35, 5.32)).pbr(0.72, 0.38));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignConservatory, trr(c_orig.x - 8.95, c_orig.y + 6.2, c_orig.z, Quat::from_rotation_y(-FRAC_PI_2), 5.2, 1.25, 1.0)).unlit());
+        // Organ console & 4 pipes with flared brass bells
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, tr(c_orig.x + 2.2, c_orig.y + 0.75, c_orig.z, 2.0, 1.5, 8.6)));
+        let p_texs = [TexId::PipePlaque0, TexId::PipePlaque1, TexId::PipePlaque2, TexId::PipePlaque3];
+        for i in 0..4 {
+            let pz = c_orig.z + (i as f32 - 1.5) * 1.95;
+            let h = self.pipe_heights[i];
+            let act = InteractAction::CycleOrganPipe(i);
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(c_orig.x + 2.6, c_orig.y + 1.5 + h * 0.5, pz, 0.58, h, 0.58)).pbr(0.84, 0.25));
+            draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Brass, trr(c_orig.x + 2.6, c_orig.y + 1.5 + h + 0.22, pz, Quat::from_rotation_x(PI), 0.96, 0.58, 0.96)).pbr(0.86, 0.22));
+            let glow = if state.conservatory_solved { 1.8 } else { 0.1 + state.organ_pulse[i] * 2.2 };
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::White, tr(c_orig.x + 2.6, c_orig.y + 1.5 + h * 0.6, pz, 0.42, 0.7, 0.42)).color(0.23, 0.88, 0.64, 1.0).emissive(0.23, 0.88, 0.64, glow));
+            draws.push(DrawCmd::opaque(MeshId::Plane, p_texs[i], trr(c_orig.x + 1.14, c_orig.y + 1.0, pz, Quat::from_rotation_y(-FRAC_PI_2), 1.15, 0.58, 1.0)).unlit());
+            draws.push(hl(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(c_orig.x + 1.05, c_orig.y + 1.75, pz, 0.4, 0.4, 0.4)).pbr(0.84, 0.24), act));
+        }
+        // Phonograph & Sound Organ lever
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, tr(c_orig.x - 1.6, c_orig.y + 0.58, c_orig.z - 4.6, 1.1, 1.15, 1.1)));
+        draws.push(hl(DrawCmd::opaque(MeshId::Cone, TexId::Brass, trr(c_orig.x - 1.8, c_orig.y + 1.85, c_orig.z - 4.6, Quat::from_rotation_z(2.45), 1.25, 1.25, 1.25)).pbr(0.86, 0.22), InteractAction::PlayPhonograph));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignPhono, trr(c_orig.x - 2.22, c_orig.y + 0.72, c_orig.z - 4.6, Quat::from_rotation_y(-FRAC_PI_2), 1.18, 0.44, 1.0)).unlit());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(c_orig.x - 0.6, c_orig.y + 0.55, c_orig.z + 4.6, 0.78, 1.1, 0.78)));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(c_orig.x - 0.6, c_orig.y + 1.45, c_orig.z + 4.6, Quat::from_rotation_z(0.35), 0.12, 1.1, 0.12)));
+        draws.push(hl(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(c_orig.x - 0.8, c_orig.y + 1.9, c_orig.z + 4.6, 0.32, 0.32, 0.32)).color(0.23, 0.88, 0.64, 1.0).emissive(0.1, 0.65, 0.45, 0.7), InteractAction::TestOrganChord));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignSoundOrgan, trr(c_orig.x - 1.05, c_orig.y + 0.74, c_orig.z + 4.6, Quat::from_rotation_y(-FRAC_PI_2), 1.24, 0.44, 1.0)).unlit());
+        // Twin Pumping Concertina Organ Bellows beside console
+        for side in [-1.0_f32, 1.0_f32] {
+            let bz = c_orig.z + side * 5.1;
+            let breath = (t * 1.9 + side).sin() * 0.14;
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, tr(c_orig.x + 2.6, c_orig.y + 0.20, bz, 1.45, 0.18, 1.15)).pbr(0.12, 0.72));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(c_orig.x + 2.6, c_orig.y + 0.50 + breath * 0.5, bz, 1.28, 0.44 + breath, 0.98)).color(0.28, 0.20, 0.16, 1.0).pbr(0.1, 0.82));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, trr(c_orig.x + 2.6, c_orig.y + 0.80 + breath, bz, Quat::from_rotation_z(breath * 0.45), 1.48, 0.16, 1.18)).pbr(0.12, 0.72));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, trr(c_orig.x + 2.4, c_orig.y + 0.42, bz - side * 0.65, Quat::from_rotation_x(FRAC_PI_2), 0.22, 0.85, 0.22)).pbr(0.64, 0.36));
+        }
+        // Twin Tall Brass Harmonic Tuning-Fork Resonators flanking west entrance
+        for side in [-1.0_f32, 1.0_f32] {
+            let fx = c_orig.x - 5.8;
+            let fz = c_orig.z + side * 4.4;
+            let vib = if state.conservatory_solved { (t * 34.0 + side).sin() * 0.03 } else { 0.0 };
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, tr(fx, c_orig.y + 0.38, fz, 0.92, 0.76, 0.92)).pbr(0.10, 0.75));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(fx, c_orig.y + 1.05, fz, 0.16, 0.65, 0.16)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(fx, c_orig.y + 1.38, fz, 0.14, 0.14, 0.72)).pbr(0.86, 0.22));
+            for pr in [-0.28_f32, 0.28_f32] {
+                draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(fx, c_orig.y + 2.28, fz + pr + vib * pr.signum(), 0.11, 1.75, 0.11)).pbr(0.88, 0.18));
+            }
+            let fc = (cam_pos.x - fx).atan2(cam_pos.z - fz);
+            draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(fx, c_orig.y + 2.65, fz, Quat::from_rotation_y(fc), 1.65, 1.65, 1.0)).color(0.24, 0.92, 0.66, if state.conservatory_solved { 0.38 } else { 0.16 }).emissive(0.22, 0.90, 0.64, if state.conservatory_solved { 1.4 } else { 0.5 }).unlit().translucent());
+        }
+
+        // 7. CELESTIAL OBSERVATORY (-22, 6.55, -22) & LOOKOUT (20, 5.55, -20)
+        let o_orig = Vec3::new(-22.0, 6.55, -22.0);
+        for i in 0..12 {
+            let a = (i as f32 / 12.0) * TAU;
+            let diff = ((a - FRAC_PI_4).sin()).atan2((a - FRAC_PI_4).cos()).abs();
+            if diff < 0.62 { continue; }
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, trr(o_orig.x + a.cos() * 8.1, o_orig.y + 2.7, o_orig.z + a.sin() * 8.1, Quat::from_rotation_y(-a), 0.85, 5.4, 4.3)));
+        }
+        // Open dome arch ribs rotating gently when solved
+        for i in 0..6 {
+            let a = self.dome_rot + (i as f32 / 6.0) * PI;
+            draws.push(DrawCmd::opaque(MeshId::TorusHalf, TexId::Copper, trr(o_orig.x, o_orig.y + 5.4, o_orig.z, Quat::from_rotation_y(a), 8.2, 8.2, 8.2)).pbr(0.55, 0.42));
+        }
+        // Brass refracting telescope tube angled through the dome slit with counterweight & sapphire lens
+        let tele_rot = Quat::from_rotation_y(self.dome_rot + 0.45) * Quat::from_rotation_x(-0.62);
+        let tele_piv = Vec3::new(o_orig.x, o_orig.y + 7.2, o_orig.z);
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(tele_piv.x, tele_piv.y, tele_piv.z, tele_rot * Quat::from_rotation_x(FRAC_PI_2), 0.72, 9.2, 0.72)).pbr(0.86, 0.22));
+        let lens_p = tele_piv + tele_rot * Vec3::new(0.0, 0.0, -4.65);
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(lens_p.x, lens_p.y, lens_p.z, 0.68, 0.68, 0.68)).color(0.45, 0.78, 1.0, 1.0).emissive(0.32, 0.68, 1.0, if state.observatory_solved { 2.4 } else { 1.1 }).unlit());
+        let cw_p = tele_piv + tele_rot * Vec3::new(0.0, 0.0, 3.8);
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Iron, tr(cw_p.x, cw_p.y, cw_p.z, 1.05, 1.05, 1.05)).pbr(0.76, 0.36));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr(o_orig.x + 5.32, o_orig.y + 5.8, o_orig.z + 5.32, Quat::from_rotation_y(FRAC_PI_4), 4.92, 1.32, 0.16)).pbr(0.72, 0.38));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignObservatory, trr(o_orig.x + 5.4, o_orig.y + 5.8, o_orig.z + 5.4, Quat::from_rotation_y(FRAC_PI_4), 4.8, 1.2, 1.0)).unlit());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(o_orig.x, o_orig.y + 0.7, o_orig.z, 2.6, 1.4, 2.6)).uv_scale(0.45).triplanar());
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(o_orig.x, o_orig.y + 3.2, o_orig.z, 3.65, 1.6, 3.65)).pbr(0.84, 0.25));
+        // Cardinal compass markers facing player billboarded toward camera
+        for (tex, ang) in [(TexId::CompassN, 0.0_f32), (TexId::CompassE, FRAC_PI_2), (TexId::CompassS, PI), (TexId::CompassW, -FRAC_PI_2)] {
+            let mp = Vec3::new(o_orig.x + ang.sin() * 3.9, o_orig.y + 3.72, o_orig.z - ang.cos() * 3.9);
+            let face_cam = (cam_pos.x - mp.x).atan2(cam_pos.z - mp.z);
+            draws.push(DrawCmd::opaque(MeshId::Plane, tex, trr(mp.x, mp.y, mp.z, Quat::from_rotation_y(face_cam), 0.92, 0.92, 1.0)).unlit());
+        }
+        // 3 concentric rotating astrolabe rings with Ruby / Sapphire / Emerald lenses
+        let ring_defs = [(3.1_f32, [1.0, 0.42, 0.32]), (2.35, [0.36, 0.70, 1.0]), (1.6, [0.23, 0.88, 0.64])];
+        for (i, (rad, col)) in ring_defs.iter().enumerate() {
+            let ry = o_orig.y + 3.2 + (i as f32 - 1.0) * 0.18;
+            let rot = Quat::from_rotation_y(self.ring_angles[i]);
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(o_orig.x, ry, o_orig.z, rot, *rad, 1.2, *rad)).pbr(0.84, 0.25));
+            let lp = Vec3::new(o_orig.x, ry, o_orig.z) + rot * Vec3::new(0.0, 0.0, -*rad);
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(lp.x, lp.y, lp.z, 0.64, 0.64, 0.64)).color(col[0], col[1], col[2], 1.0).emissive(col[0], col[1], col[2], 1.4));
+        }
+        // Core + Starlight beam
+        push_prism(&mut draws, Vec3::new(o_orig.x, o_orig.y + 3.2, o_orig.z), 1.3, [0.55, 0.78, 1.0], if state.observatory_solved { 2.2 } else { 0.35 }, t * if state.observatory_solved { 2.5 } else { 0.7 }, None);
+        if state.observatory_solved {
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::White, tr(o_orig.x, o_orig.y + 8.5, o_orig.z, 1.4, 14.0, 1.4)).color(0.6, 0.85, 1.0, 0.36).emissive(0.6, 0.85, 1.0, 0.9).unlit().translucent());
+        }
+        // Console + bearing readout + 3 wheels + Align lever
+        let con_m = Mat4::from_rotation_translation(Quat::from_rotation_y(FRAC_PI_4), Vec3::new(-18.8, 6.55, -18.8));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, con_m * tr(0.0, 0.6, 0.0, 5.6, 1.2, 1.2)));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::AstrolabeReadout, con_m * tr(0.0, 2.05, 0.25, 4.6, 1.42, 1.0)).unlit());
+        for i in 0..3 {
+            let wx = (i as f32 - 1.0) * 1.6;
+            let col = ring_defs[i].1;
+            draws.push(hl(DrawCmd::opaque(MeshId::Torus, TexId::Brass, con_m * trr(wx, 1.1, 0.68, Quat::from_rotation_x(FRAC_PI_2), 0.4, 0.7, 0.4)).pbr(0.84, 0.24), InteractAction::RotateAstrolabe(i)));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, con_m * tr(wx, 1.1, 0.72, 0.28, 0.28, 0.28)).color(col[0], col[1], col[2], 1.0).emissive(col[0], col[1], col[2], 1.0));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, con_m * trr(2.4, 1.3, 0.35, Quat::from_rotation_x(0.35), 0.1, 0.95, 0.1)));
+        draws.push(hl(DrawCmd::opaque(MeshId::Sphere, TexId::White, con_m * tr(2.4, 1.72, 0.52, 0.3, 0.3, 0.3)).color(0.36, 0.70, 1.0, 1.0).emissive(0.2, 0.55, 1.0, 0.8), InteractAction::AlignAstrolabe));
+
+        // Artificer's Lookout Gazebo (20, 5.55, -20)
+        let l_orig = Vec3::new(20.0, 5.55, -20.0);
+        for i in 0..6 {
+            let a = (i as f32 / 6.0) * TAU;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(l_orig.x + a.cos() * 5.2, l_orig.y + 2.1, l_orig.z + a.sin() * 5.2, 0.6, 4.2, 0.6)));
+            // Perimeter brass railings leaving segment i=2 open for the SW ramp entrance
+            if i != 2 {
+                let a2 = ((i + 1) as f32 / 6.0) * TAU;
+                let p1 = Vec3::new(l_orig.x + a.cos() * 5.2, l_orig.y, l_orig.z + a.sin() * 5.2);
+                let p2 = Vec3::new(l_orig.x + a2.cos() * 5.2, l_orig.y, l_orig.z + a2.sin() * 5.2);
+                let span = (p2.x - p1.x).hypot(p2.z - p1.z);
+                let yaw = -(p2.z - p1.z).atan2(p2.x - p1.x);
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr((p1.x + p2.x) * 0.5, l_orig.y + 1.05, (p1.z + p2.z) * 0.5, Quat::from_rotation_y(yaw), span, 0.08, 0.10)).pbr(0.86, 0.22));
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr((p1.x + p2.x) * 0.5, l_orig.y + 0.58, (p1.z + p2.z) * 0.5, Quat::from_rotation_y(yaw), span, 0.06, 0.07)).pbr(0.76, 0.36));
+            }
+        }
+        draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Copper, tr(l_orig.x, l_orig.y + 5.4, l_orig.z, 12.0, 2.8, 12.0)).pbr(0.52, 0.45));
+        // Spinning brass 4-blade wind-vane / anemometer atop the Lookout Gazebo roof
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(l_orig.x, l_orig.y + 6.95, l_orig.z, 0.12, 0.95, 0.12)).pbr(0.86, 0.22));
+        for b in 0..4 {
+            let ba = -t * 1.15 + (b as f32) * FRAC_PI_2;
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(l_orig.x + ba.cos() * 0.44, l_orig.y + 7.36, l_orig.z + ba.sin() * 0.44, Quat::from_rotation_y(-ba), 0.88, 0.05, 0.07)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(l_orig.x + ba.cos() * 0.88, l_orig.y + 7.36, l_orig.z + ba.sin() * 0.88, 0.19, 0.19, 0.19)).pbr(0.88, 0.20));
+        }
+        // Hanging warm gazebo lantern under the conical roof
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(l_orig.x, l_orig.y + 3.9, l_orig.z, 0.06, 1.0, 0.06)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(l_orig.x, l_orig.y + 3.35, l_orig.z, 0.32, 0.40, 0.32)).color(1.0, 0.86, 0.48, 1.0).emissive(1.0, 0.72, 0.28, 2.2).unlit());
+        let gz_fc = (cam_pos.x - l_orig.x).atan2(cam_pos.z - l_orig.z);
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(l_orig.x, l_orig.y + 3.35, l_orig.z, Quat::from_rotation_y(gz_fc), 2.8, 2.8, 1.0)).color(1.0, 0.72, 0.28, 0.34).emissive(1.0, 0.68, 0.24, 0.8).unlit().translucent());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(l_orig.x - 1.6, l_orig.y + 0.75, l_orig.z - 1.2, 0.18, 1.5, 0.18)).pbr(0.84, 0.25));
+        draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(l_orig.x - 1.6, l_orig.y + 1.55, l_orig.z - 1.2, Quat::from_rotation_y(FRAC_PI_4) * Quat::from_rotation_x(FRAC_PI_2 - 0.32), 0.22, 1.45, 0.22)).pbr(0.86, 0.22), InteractAction::OpenSpyglass));
+
+        // 8. MASTER IGNITION, DRAWBRIDGE & CHRONO-VAULT SANCTUM
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, tr(0.0, 4.7, -12.6, 2.8, 1.3, 1.2)));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(0.0, 5.37, -12.6, 2.92, 0.12, 1.32)).pbr(0.82, 0.28));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignMaster, tr(0.0, 4.9, -11.98, 2.35, 0.66, 1.0)).unlit());
+        for (lit, sx, col) in [
+            (state.foundry_solved, -0.7, [1.0, 0.72, 0.3]),
+            (state.conservatory_solved, 0.0, [0.23, 0.88, 0.64]),
+            (state.observatory_solved, 0.7, [0.36, 0.7, 1.0]),
+        ] {
+            draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(sx, 5.51, -12.35, 0.34, 0.34, 0.34)).color(col[0], col[1], col[2], 1.0).emissive(col[0], col[1], col[2], if lit { 2.2 } else { 0.1 }));
+        }
+        let ml_ang = if state.bridge_lowered { -0.52 } else { 0.48 };
+        let ml_m = Mat4::from_translation(Vec3::new(0.0, 5.35, -12.85)) * Mat4::from_rotation_x(ml_ang);
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, ml_m * tr(0.0, 0.55, 0.0, 0.12, 1.15, 0.12)).pbr(0.84, 0.24));
+        draws.push(hl(DrawCmd::opaque(MeshId::Sphere, TexId::White, ml_m * tr(0.0, 1.15, 0.0, 0.36, 0.36, 0.36)).color(1.0, 0.89, 0.52, 1.0).emissive(1.0, 0.72, 0.28, 0.8), InteractAction::PullMasterIgnition));
+
+        // Drawbridge + Gate Towers + twin rotating brass pulley wheels
+        let pulley_spin = if (state.bridge_angle - if state.bridge_lowered { 0.0 } else { 1.32 }).abs() > 0.02 { t * 2.8 } else { t * 0.15 };
+        for sx in [-3.9_f32, 3.9] {
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, tr(sx, 8.6, -13.9, 1.5, 9.5, 1.5)));
+            draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Copper, trr(sx, 14.2, -13.9, Quat::from_rotation_y(FRAC_PI_4), 2.5, 1.8, 2.5)).pbr(0.52, 0.45));
+            let p_dir = if sx < 0.0 { 1.0_f32 } else { -1.0_f32 };
+            draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, trr(sx + p_dir * 0.92, 11.4, -13.9, Quat::from_rotation_y(FRAC_PI_2) * Quat::from_rotation_z(pulley_spin * p_dir), 1.45, 1.45, 0.45)).pbr(0.86, 0.22));
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, trr(sx + p_dir * 0.55, 11.4, -13.9, Quat::from_rotation_z(FRAC_PI_2), 0.24, 0.95, 0.24)).pbr(0.76, 0.34));
+        }
+        let br_m = Mat4::from_translation(Vec3::new(0.0, 4.02, -13.6)) * Mat4::from_rotation_x(state.bridge_angle);
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, br_m * tr(0.0, -0.1, -10.1, 6.0, 0.44, 20.2)).uv_scale(2.5));
+        for sx in [-2.9, 2.9] {
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, br_m * tr(sx, 0.45, -10.1, 0.28, 0.9, 20.2)).pbr(0.82, 0.28));
+        }
+
+        // Chrono-Vault Sanctum Temple (0, 4.05, -42)
+        let s_orig = Vec3::new(0.0, 4.05, -42.0);
+        for i in 0..8 {
+            let a = (i as f32 / 8.0) * TAU + PI / 8.0;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(s_orig.x + a.cos() * 8.2, s_orig.y + 4.6, s_orig.z + a.sin() * 8.2, 1.2, 9.2, 1.2)));
+            let ra = (i as f32 / 8.0) * TAU;
+            draws.push(DrawCmd::opaque(MeshId::TorusHalf, TexId::Brass, trr(s_orig.x, s_orig.y + 9.2, s_orig.z, Quat::from_rotation_y(ra), 8.2, 8.2, 8.2)).pbr(0.84, 0.24));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(s_orig.x, s_orig.y + 9.2, s_orig.z, 8.2, 3.8, 8.2)).pbr(0.84, 0.25));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(s_orig.x, s_orig.y + 0.3, s_orig.z, 7.2, 0.6, 7.2)).pbr(0.82, 0.28));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(s_orig.x, s_orig.y + 8.2, s_orig.z + 7.49, 4.92, 1.26, 0.16)).pbr(0.72, 0.38));
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignSanctum, tr(s_orig.x, s_orig.y + 8.2, s_orig.z + 7.6, 4.8, 1.15, 1.0)).unlit());
+
+        // Levitating Aetherium Linking Engine Gyroscope
+        let es = if state.awakened { 3.8 } else { 0.7 };
+        let ey = s_orig.y + 3.5 + (t * if state.awakened { 3.4 } else { 1.4 }).sin() * 0.22;
+        draws.push(DrawCmd::opaque(MeshId::Gear16, TexId::Brass, trr(s_orig.x, ey, s_orig.z, Quat::from_rotation_z(t * 0.6 * es), 2.5, 2.5, 1.6)).pbr(0.86, 0.22));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Copper, trr(s_orig.x, ey, s_orig.z, Quat::from_rotation_x(t * 1.1 * es) * Quat::from_rotation_y(t * 0.5 * es), 1.75, 1.75, 1.75)).pbr(0.62, 0.38));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(s_orig.x, ey, s_orig.z, Quat::from_rotation_y(-t * 1.4 * es), 1.2, 1.2, 1.2)).pbr(0.86, 0.22));
+        push_prism(&mut draws, Vec3::new(s_orig.x, ey, s_orig.z), 1.65, [1.0, 0.94, 0.72], if state.awakened { 3.2 } else { 1.5 }, t * 1.6 * es, Some(InteractAction::ActivateLinkingEngine));
+
+        // 9. Animated Energy Pulse Orbs gliding piecewise along rerouted conduit paths
+        let f_way: &[Vec3] = &[
+            Vec3::new(-28.0, 4.35, 6.18),
+            Vec3::new(-10.2, 4.35, 6.18),
+            Vec3::new(-6.8, 4.35, 4.2),
+            Vec3::new(-3.2, 4.45, 1.5),
+        ];
+        let c_way: &[Vec3] = &[
+            Vec3::new(28.0, 4.35, 6.18),
+            Vec3::new(10.2, 4.35, 6.18),
+            Vec3::new(6.8, 4.35, 4.2),
+            Vec3::new(3.2, 4.45, 1.5),
+        ];
+        let o_way: &[Vec3] = &[
+            Vec3::new(-18.8, 6.85, -18.8),
+            Vec3::new(-18.4, 6.68, -14.2),
+            Vec3::new(-14.4, 5.42, -10.0),
+            Vec3::new(-10.8, 4.35, -6.2),
+            Vec3::new(-6.8, 4.32, -4.4),
+            Vec3::new(-2.0, 4.45, -2.8),
+        ];
+        let conduits_pulse = [
+            (state.foundry_solved, f_way, [1.0, 0.72, 0.30]),
+            (state.conservatory_solved, c_way, [0.23, 0.88, 0.64]),
+            (state.observatory_solved, o_way, [0.36, 0.70, 1.0]),
+        ];
+        for (lit, pts, col) in conduits_pulse {
+            if !lit { continue; }
+            let total_len: f32 = pts.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+            for k in 0..3 {
+                let target_d = ((t * 0.36 + k as f32 * 0.333) % 1.0) * total_len;
+                let mut acc = 0.0_f32;
+                let mut pos = pts[0];
+                for w in pts.windows(2) {
+                    let seg = (w[1] - w[0]).length();
+                    if acc + seg >= target_d || w[1] == *pts.last().unwrap() {
+                        let frac = ((target_d - acc) / seg.max(0.001)).clamp(0.0, 1.0);
+                        pos = w[0].lerp(w[1], frac);
+                        break;
+                    }
+                    acc += seg;
+                }
+                let fc = (cam_pos.x - pos.x).atan2(cam_pos.z - pos.z);
+                draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(pos.x, pos.y + 0.14, pos.z, Quat::from_rotation_y(fc), 1.35, 1.35, 1.0)).color(col[0], col[1], col[2], 0.88).emissive(col[0], col[1], col[2], 2.3).unlit().translucent());
+            }
+        }
+
+        // 9b. Giant Tidal Clockwork Waterwheel churning the western cove below the Foundry
+        let ww_x = -25.4_f32;
+        let ww_y = 1.85_f32;
+        let ww_z = 15.8_f32;
+        let ww_rot = t * 0.48;
+        for sz in [-1.05_f32, 1.05_f32] {
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, tr(ww_x, 1.25, ww_z + sz, 1.55, 5.5, 0.82)).uv_scale(0.6).triplanar());
+            draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Copper, trr(ww_x, 4.48, ww_z + sz, Quat::from_rotation_y(FRAC_PI_4), 2.15, 0.95, 1.35)).pbr(0.56, 0.42));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, trr(ww_x, ww_y, ww_z, Quat::from_rotation_x(FRAC_PI_2), 0.42, 3.2, 0.42)).pbr(0.76, 0.34));
+        let ww_m = Mat4::from_translation(Vec3::new(ww_x, ww_y, ww_z)) * Mat4::from_quat(Quat::from_rotation_z(ww_rot));
+        draws.push(DrawCmd::opaque(MeshId::Gear16, TexId::Brass, ww_m * Mat4::from_scale(Vec3::new(4.4, 4.4, 0.75))).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Iron, ww_m * Mat4::from_rotation_x(FRAC_PI_2) * Mat4::from_scale(Vec3::new(2.05, 0.85, 2.05))).pbr(0.76, 0.36));
+        for p in 0..8 {
+            let pa = (p as f32 / 8.0) * TAU;
+            let pr = 2.15_f32;
+            let pm = ww_m * trr(pa.cos() * pr, pa.sin() * pr, 0.0, Quat::from_rotation_z(pa), 0.78, 0.14, 1.35);
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, pm).uv_scale(1.2).pbr(0.08, 0.68));
+        }
+        for k in 0..8 {
+            let p = ((t * 0.48 + k as f32 / 8.0) % 1.0).clamp(0.0, 1.0);
+            let pos = Vec3::new(ww_x + 0.65 - p * 1.55, 0.25 + p.powf(0.85) * 2.0, ww_z + ((k as f32 - 3.5) * 0.24)) + wind * (p * p * 1.6);
+            let sz = 1.05 + p * 1.75;
+            let alpha = steam_env(p) * 0.46;
+            push_steam_puff(&mut draws, pos, sz, [0.84, 0.92, 0.98], alpha, p * 1.9 + k as f32 * 0.8, p, 112.0 + k as f32 * 2.3, 0.85);
+        }
+
+        // 9c. Drifting Victorian Steampunk Dirigible Airship circling the island sky
+        let air_a = t * 0.045 + 0.85;
+        let air_r = 74.0_f32;
+        let air_pos = Vec3::new(air_a.cos() * air_r, 35.5 + (t * 0.4).sin() * 1.4, air_a.sin() * air_r);
+        let air_yaw = -air_a; // tangent to circular orbit (+Z forward when a=0 moves -X? Wait: d/da(cos, sin) = (-sin, cos), so yaw = -a aligns +Z with (-sin a, cos a)!)
+        let air_m = Mat4::from_rotation_translation(Quat::from_rotation_y(air_yaw), air_pos);
+        // Warm antique cream-linen canvas envelope + polished brass nose-cone cap
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, air_m * tr(0.0, 0.0, 0.0, 5.8, 5.4, 16.5)).color(0.95, 0.88, 0.74, 1.0).pbr(0.06, 0.72));
+        draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Brass, air_m * trr(0.0, 0.0, 8.35, Quat::from_rotation_x(FRAC_PI_2), 2.1, 1.4, 2.1)).pbr(0.86, 0.22));
+        // 3 structural brass belt rings wrapping the gasbag
+        for &(bz, br) in &[(-4.5_f32, 2.55_f32), (0.0, 2.95), (4.5, 2.55)] {
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, air_m * trr(0.0, 0.0, bz, Quat::from_rotation_x(FRAC_PI_2), br, 0.9, br * 0.92)).pbr(0.86, 0.22));
+        }
+        // Cruciform tail stabilizer fins at rear
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, air_m * tr(0.0, 0.0, -7.2, 5.4, 0.16, 2.8)).pbr(0.18, 0.68));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, air_m * tr(0.0, 0.0, -7.2, 0.16, 4.9, 2.8)).pbr(0.18, 0.68));
+        // Suspended mahogany/iron gondola + 4 rigging struts + glowing portholes
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, air_m * tr(0.0, -3.8, 0.4, 1.8, 1.35, 5.4)).pbr(0.14, 0.65));
+        for &(rx, rz) in &[(-0.75_f32, -1.6_f32), (0.75, -1.6), (-0.75, 2.1), (0.75, 2.1)] {
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, air_m * tr(rx, -2.55, rz, 0.09, 2.4, 0.09)).pbr(0.76, 0.36));
+        }
+        for pz in [-1.1_f32, 0.4, 1.9] {
+            for px in [-0.92_f32, 0.92] {
+                draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, air_m * tr(px, -3.75, pz, 0.28, 0.28, 0.28)).color(1.0, 0.84, 0.42, 1.0).emissive(1.0, 0.72, 0.24, 2.2).unlit());
+            }
+        }
+        // Twin spinning rear brass propellers + warm underside navigation beacon
+        for px in [-1.15_f32, 1.15] {
+            draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, air_m * trr(px, -3.8, -2.45, Quat::from_rotation_z(t * 8.5 * if px < 0.0 { 1.0 } else { -1.0 }), 0.78, 0.78, 0.28)).pbr(0.86, 0.22));
+        }
+        let nav_w = (air_m * Vec3::new(0.0, -4.65, 0.4).extend(1.0)).truncate();
+        let nav_fc = (cam_pos.x - nav_w.x).atan2(cam_pos.z - nav_w.z);
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(nav_w.x, nav_w.y, nav_w.z, Quat::from_rotation_y(nav_fc), 4.6, 4.6, 1.0)).color(1.0, 0.72, 0.28, 0.42).emissive(1.0, 0.68, 0.24, 1.1).unlit().translucent());
+
+        // 9d. Wheeling Coastal Seabirds (8 gliding birds across 2 thermal flocks)
+        for flock in 0..2 {
+            let cx = if flock == 0 { 16.0_f32 } else { -24.0_f32 };
+            let cz = if flock == 0 { 22.0_f32 } else { -16.0_f32 };
+            let base_y = if flock == 0 { 16.5_f32 } else { 21.0_f32 };
+            let rad_x = if flock == 0 { 20.0_f32 } else { 26.0_f32 };
+            let rad_z = if flock == 0 { 17.0_f32 } else { 22.0_f32 };
+            for b in 0..4 {
+                let bf = b as f32;
+                let phase = bf * 1.57 + flock as f32 * 0.9;
+                let spd = 0.26 + bf * 0.02;
+                let ang = t * spd + phase;
+                let bx = cx + ang.cos() * rad_x;
+                let bz = cz + ang.sin() * rad_z;
+                let by = base_y + bf * 1.1 + (t * 0.8 + phase).sin() * 0.7;
+                let dx = -ang.sin() * rad_x;
+                let dz = ang.cos() * rad_z;
+                let yaw = dx.atan2(dz);
+                let bm = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw) * Quat::from_rotation_z(-0.18), Vec3::new(bx, by, bz));
+                let flap = (t * 4.8 + phase * 2.1).sin() * 0.48;
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, bm * tr(0.0, 0.0, 0.0, 0.14, 0.10, 0.52)).color(0.18, 0.20, 0.26, 1.0));
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, bm * Mat4::from_translation(Vec3::new(-0.06, 0.02, 0.0)) * Mat4::from_quat(Quat::from_rotation_z(flap)) * tr(-0.46, 0.0, 0.0, 0.95, 0.04, 0.26)).color(0.22, 0.24, 0.30, 1.0));
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, bm * Mat4::from_translation(Vec3::new(0.06, 0.02, 0.0)) * Mat4::from_quat(Quat::from_rotation_z(-flap)) * tr(0.46, 0.0, 0.0, 0.95, 0.04, 0.26)).color(0.22, 0.24, 0.30, 1.0));
+            }
+        }
+
+        // 9e. Overhead North Chasm Brass Aerial Cableway & Gliding Steam Messenger Shuttle
+        // Anchored directly onto Observatory dome rim & Lookout Gazebo copper roof rim with brass mooring pylons
+        let cab_a = Vec3::new(-15.2, 11.4, -19.0);
+        let cab_b = Vec3::new(15.8, 10.2, -18.8);
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(cab_a.x, cab_a.y - 0.55, cab_a.z, 0.26, 1.4, 0.26)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(cab_a.x, cab_a.y, cab_a.z, 0.38, 0.38, 0.38)).pbr(0.88, 0.20));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(cab_b.x, cab_b.y - 0.45, cab_b.z, 0.26, 1.25, 0.26)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(cab_b.x, cab_b.y, cab_b.z, 0.38, 0.38, 0.38)).pbr(0.88, 0.20));
+        let cab_mid = (cab_a + cab_b) * 0.5;
+        let cab_dx = cab_b.x - cab_a.x;
+        let cab_dz = cab_b.z - cab_a.z;
+        let cab_span = cab_dx.hypot(cab_dz);
+        let cab_yaw = -cab_dz.atan2(cab_dx);
+        let cab_pitch = (cab_b.y - cab_a.y).atan2(cab_span);
+        let cab_sag_scale = 10.0_f32;
+        let cab_sag = 0.14 * cab_sag_scale;
+        draws.push(DrawCmd::opaque(MeshId::Catenary, TexId::Brass, trr(cab_mid.x, cab_mid.y, cab_mid.z, Quat::from_rotation_y(cab_yaw) * Quat::from_rotation_z(cab_pitch), cab_span, cab_sag_scale, 1.0)).pbr(0.86, 0.22));
+        let u_sh = 0.5 + 0.40 * (t * 0.22).sin();
+        let x_loc = u_sh - 0.5;
+        let sh_base = cab_a.lerp(cab_b, u_sh);
+        let sh_pos = Vec3::new(sh_base.x, sh_base.y - cab_sag * (1.0 - 4.0 * x_loc * x_loc), sh_base.z);
+        let sh_m = Mat4::from_rotation_translation(Quat::from_rotation_y(cab_yaw), sh_pos);
+        for tx in [-0.45_f32, 0.45_f32] {
+            draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, sh_m * trr(tx, 0.10, 0.0, Quat::from_rotation_z(t * 2.4), 0.34, 0.34, 0.20)).pbr(0.86, 0.22));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, sh_m * tr(0.0, -0.35, 0.0, 0.92, 0.14, 0.14)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, sh_m * tr(0.0, -0.82, 0.0, 0.10, 0.95, 0.10)).pbr(0.76, 0.34));
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Wood, sh_m * trr(0.0, -1.45, 0.0, Quat::from_rotation_z(FRAC_PI_2), 0.88, 1.85, 0.88)).pbr(0.14, 0.68));
+        for bx in [-0.65_f32, 0.65_f32] {
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, sh_m * trr(bx, -1.45, 0.0, Quat::from_rotation_z(FRAC_PI_2), 0.46, 0.32, 0.46)).pbr(0.86, 0.22));
+        }
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, sh_m * tr(0.0, -1.98, 0.0, 0.22, 0.22, 0.22)).color(1.0, 0.84, 0.46, 1.0).emissive(1.0, 0.72, 0.24, 2.2).unlit());
+        for k in 0..5 {
+            let sp = ((t * 0.78 + k as f32 / 5.0) % 1.0).clamp(0.0, 1.0);
+            let pos = sh_pos + Vec3::new(0.0, -0.62 + sp.powf(0.86) * 1.65, 0.0) + wind * (sp * sp * 1.55);
+            let sz = 0.42 + sp * 1.08;
+            let alpha = steam_env(sp) * 0.58;
+            push_steam_puff(&mut draws, pos, sz, [0.96, 0.94, 0.91], alpha, sp * 2.6 + k as f32, sp, 128.0 + k as f32 * 1.7, 1.15);
+        }
+
+        // 10. Monumental Cohesive Wind-Driven Smokestack Plumes & Golden Aether Motes
+        for (i, &(ox, oy, oz)) in [(-35.0_f32, 14.5_f32, 1.5_f32), (-37.0, 15.2, 6.5)].iter().enumerate() {
+            for k in 0..34 {
+                let p = ((t * 0.11 + i as f32 * 0.37 + k as f32 / 34.0) % 1.0).clamp(0.0, 1.0);
+                let sz = 2.15 + p * 6.05;
+                let a = steam_env(p) * 0.46;
+                let pos = Vec3::new(ox, oy + p.powf(0.84) * 13.0, oz)
+                    + wind * (p * p * 8.2)
+                    + Vec3::new((t * 0.65 + k as f32 * 0.9 + i as f32).sin() * 0.82 * p, (t * 0.5 + k as f32 * 1.7).sin() * 0.25 * p, (t * 0.55 + k as f32 * 1.3).cos() * 0.92 * p);
+                let warm_base = [0.99 - p * 0.11, 0.90 + p * 0.03, 0.80 + p * 0.12];
+                push_steam_puff(&mut draws, pos, sz, warm_base, a, p * 3.1 + k as f32 * 0.75, p, 140.0 + i as f32 * 29.0 + k as f32 * 1.9, 1.42);
+            }
+        }
+        for k in 0..28 {
+            let kf = k as f32;
+            let mx = (kf * 1.73).sin() * 34.0;
+            let mz = (kf * 2.41).cos() * 34.0 - 6.0;
+            let my = if state.awakened { 4.5 + ((t * 3.0 + kf * 1.7) % 18.0) } else { 6.0 + (kf * 0.9).sin() * 4.5 + (t * 0.8 + kf).sin() * 0.9 };
+            let fc = (cam_pos.x - mx).atan2(cam_pos.z - mz);
+            let msz = 0.17 + (kf * 3.1).sin().abs() * 0.09;
+            draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(mx, my, mz, Quat::from_rotation_y(fc), msz, msz, 1.0)).color(1.0, 0.80, 0.36, 0.42).emissive(1.0, 0.78, 0.32, 1.35).unlit().translucent());
+        }
+
+        (frame, draws)
+    }
+}

@@ -1,0 +1,209 @@
+use glam::{Mat4, Vec3};
+use std::collections::HashSet;
+use winit::keyboard::KeyCode;
+
+use crate::scene::Interactable;
+use crate::world::{get_terrain_height, is_walkable, Obstacle};
+
+pub struct PlayerController {
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub eye_height: f32,
+    pub keys: HashSet<KeyCode>,
+    pub dragging: bool,
+    pub drag_moved: bool,
+    pub last_mouse: Option<(f32, f32)>,
+    pub mouse_pos: (f32, f32),
+    pub mouse_locked: bool,
+    pub bob_timer: f32,
+    pub bob_offset: f32,
+    pub step_accum: f32,
+    pub hovered_idx: Option<usize>,
+}
+
+impl PlayerController {
+    pub fn new() -> Self {
+        let eye_height = 1.75;
+        Self {
+            pos: Vec3::new(0.0, get_terrain_height(0.0, 35.0, false) + eye_height, 35.0),
+            yaw: 0.0,
+            pitch: 0.03,
+            eye_height,
+            keys: HashSet::new(),
+            dragging: false,
+            drag_moved: false,
+            last_mouse: None,
+            mouse_pos: (0.0, 0.0),
+            mouse_locked: false,
+            bob_timer: 0.0,
+            bob_offset: 0.0,
+            step_accum: 0.0,
+            hovered_idx: None,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.pos = Vec3::new(0.0, get_terrain_height(0.0, 35.0, false) + self.eye_height, 35.0);
+        self.yaw = 0.0;
+        self.pitch = 0.03;
+        self.keys.clear();
+        self.dragging = false;
+        self.mouse_locked = false;
+        self.bob_offset = 0.0;
+        self.hovered_idx = None;
+    }
+
+    pub fn eye_pos(&self) -> Vec3 {
+        self.pos + Vec3::new(0.0, self.bob_offset, 0.0)
+    }
+
+    pub fn forward(&self) -> Vec3 {
+        let (sy, cy) = (self.yaw.sin(), self.yaw.cos());
+        let (sp, cp) = (self.pitch.sin(), self.pitch.cos());
+        Vec3::new(-sy * cp, sp, -cy * cp).normalize()
+    }
+
+    pub fn view_matrix(&self) -> Mat4 {
+        let eye = self.eye_pos();
+        let target = eye + self.forward();
+        Mat4::look_at_rh(eye, target, Vec3::Y)
+    }
+
+    /// Returns true if a footstep sound should play this tick.
+    pub fn update_movement(&mut self, dt: f32, bridge_lowered: bool, obstacles: &[Obstacle], can_control: bool) -> bool {
+        let mut step_sound = false;
+        if can_control {
+            if self.keys.contains(&KeyCode::ArrowLeft) {
+                self.yaw += 1.85 * dt;
+            }
+            if self.keys.contains(&KeyCode::ArrowRight) {
+                self.yaw -= 1.85 * dt;
+            }
+
+            let mut fwd = 0.0_f32;
+            let mut strafe = 0.0_f32;
+            if self.keys.contains(&KeyCode::KeyW) || self.keys.contains(&KeyCode::ArrowUp) {
+                fwd += 1.0;
+            }
+            if self.keys.contains(&KeyCode::KeyS) || self.keys.contains(&KeyCode::ArrowDown) {
+                fwd -= 1.0;
+            }
+            if self.keys.contains(&KeyCode::KeyD) {
+                strafe += 1.0;
+            }
+            if self.keys.contains(&KeyCode::KeyA) {
+                strafe -= 1.0;
+            }
+
+            if fwd != 0.0 || strafe != 0.0 {
+                let len = fwd.hypot(strafe);
+                fwd /= len;
+                strafe /= len;
+                let sprint = self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight);
+                let speed = if sprint { 9.4 } else { 6.0 };
+                let (sy, cy) = (self.yaw.sin(), self.yaw.cos());
+                let dx = (-sy * fwd + cy * strafe) * speed * dt;
+                let dz = (-cy * fwd - sy * strafe) * speed * dt;
+
+                if is_walkable(self.pos.x + dx, self.pos.z, bridge_lowered, obstacles) {
+                    self.pos.x += dx;
+                }
+                if is_walkable(self.pos.x, self.pos.z + dz, bridge_lowered, obstacles) {
+                    self.pos.z += dz;
+                }
+
+                self.bob_timer += dt * if sprint { 12.0 } else { 8.5 };
+                self.bob_offset = self.bob_timer.sin() * 0.06;
+                self.step_accum += dt * speed;
+                if self.step_accum > 2.45 {
+                    self.step_accum = 0.0;
+                    step_sound = true;
+                }
+            } else {
+                self.bob_offset *= (1.0 - dt * 10.0).max(0.0);
+            }
+
+            let target_y = get_terrain_height(self.pos.x, self.pos.z, bridge_lowered) + self.eye_height;
+            self.pos.y += (target_y - self.pos.y) * (dt * 12.0).min(1.0);
+        }
+        step_sound
+    }
+
+    pub fn ray_from_screen(&self, view_proj: Mat4, screen_w: f32, screen_h: f32, use_center: bool) -> (Vec3, Vec3) {
+        let eye = self.eye_pos();
+        if use_center || screen_w <= 1.0 || screen_h <= 1.0 {
+            return (eye, self.forward());
+        }
+        let ndc_x = (self.mouse_pos.0 / screen_w) * 2.0 - 1.0;
+        let ndc_y = 1.0 - (self.mouse_pos.1 / screen_h) * 2.0;
+        let inv = view_proj.inverse();
+        let near = inv.project_point3(Vec3::new(ndc_x, ndc_y, 0.0));
+        let far = inv.project_point3(Vec3::new(ndc_x, ndc_y, 1.0));
+        let dir = (far - near).normalize_or_zero();
+        (eye, dir)
+    }
+
+    pub fn update_hover(&mut self, interactables: &[Interactable], view_proj: Mat4, screen_w: f32, screen_h: f32, can_control: bool) {
+        if !can_control {
+            self.hovered_idx = None;
+            return;
+        }
+        // Check center reticle first (great for keyboard 'E' play and locked mouse look).
+        // Only fall back to free cursor ray when pointer is unlocked.
+        let mut best: Option<(usize, f32)> = None;
+        let (orig_c, dir_c) = self.ray_from_screen(view_proj, screen_w, screen_h, true);
+        let max_dist = 7.4;
+
+        for (i, item) in interactables.iter().enumerate() {
+            if let Some(t) = ray_aabb(orig_c, dir_c, item.min, item.max) {
+                if t >= 0.0 && t <= max_dist && best.map_or(true, |(_, bt)| t < bt) {
+                    best = Some((i, t));
+                }
+            }
+        }
+        if best.is_none() && !self.mouse_locked {
+            let (orig_m, dir_m) = self.ray_from_screen(view_proj, screen_w, screen_h, false);
+            for (i, item) in interactables.iter().enumerate() {
+                if let Some(t) = ray_aabb(orig_m, dir_m, item.min, item.max) {
+                    if t >= 0.0 && t <= max_dist && best.map_or(true, |(_, bt)| t < bt) {
+                        best = Some((i, t));
+                    }
+                }
+            }
+        }
+        self.hovered_idx = best.map(|(i, _)| i);
+    }
+}
+
+fn ray_aabb(orig: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
+    let mut tmin = f32::NEG_INFINITY;
+    let mut tmax = f32::INFINITY;
+
+    for axis in 0..3 {
+        let d = dir[axis];
+        let o = orig[axis];
+        if d.abs() < 1e-6 {
+            if o < min[axis] || o > max[axis] {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t1 = (min[axis] - o) * inv;
+            let mut t2 = (max[axis] - o) * inv;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    if tmax < 0.0 {
+        None
+    } else {
+        Some(if tmin >= 0.0 { tmin } else { tmax })
+    }
+}

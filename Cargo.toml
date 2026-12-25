@@ -1,0 +1,54 @@
+[package]
+name = "aetherium"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "aetherium"
+path = "src/main.rs"
+
+[dependencies]
+wgpu = { version = "24.0", features = ["wgsl"] }
+winit = "0.30"
+egui = "0.31"
+egui-wgpu = "0.31"
+egui-winit = { version = "0.31", default-features = false, features = ["links"] }
+glam = "0.29"
+bytemuck = { version = "1.21", features = ["derive"] }
+ab_glyph = "0.2"
+epaint_default_fonts = "0.31"
+log = "0.4"
+web-time = "1.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "0.4"
+env_logger = "0.11"
+rodio = { version = "0.20", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "24.0", features = ["webgpu", "webgl"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+console_error_panic_hook = "0.1"
+console_log = "1.0"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+  "Window",
+  "Document",
+  "Element",
+  "DomTokenList",
+  "HtmlCanvasElement",
+  "AudioContext",
+  "AudioDestinationNode",
+  "AudioBuffer",
+  "AudioBufferSourceNode",
+  "AudioParam",
+  "GainNode",
+] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"

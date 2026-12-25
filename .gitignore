@@ -1,0 +1,10 @@
+# Rust build artifacts (~2.5 GB)
+/target/
+
+# Native macOS executable (rebuilt locally by ./run_metal.sh)
+Aetherium.app/Contents/MacOS/aetherium
+
+# Local staging / OS files
+/dist/
+.DS_Store
+*.log
