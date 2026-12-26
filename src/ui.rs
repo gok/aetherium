@@ -2,8 +2,8 @@ use egui::{Align2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, S
 
 use crate::scene::Interactable;
 use crate::state::{
-    ActiveModal, GameState, JournalTab, CHRONO_QUARTERS, JOURNAL_PAGES, LIGHTHOUSE_TINTS,
-    RELIC_META, YULE_PATTERNS,
+    ActiveModal, Daguerreotype, GameState, JournalTab, RideState, CHRONO_QUARTERS, JOURNAL_PAGES,
+    LIGHTHOUSE_TINTS, RELIC_META, YULE_PATTERNS,
 };
 use crate::world::get_region_name;
 
@@ -24,6 +24,7 @@ pub struct UiActions {
     pub restart_clicked: bool,
     pub toggle_mute: bool,
     pub toggle_lantern: bool,
+    pub settings_changed: bool,
     pub modal_closed_by_click: bool,
     pub interact_clicked: bool,
 }
@@ -105,10 +106,21 @@ pub fn draw_ui(
         }
     }
 
+    // Golden-white Daguerreotype shutter flash overlay
+    if state.shutter_flash > 0.01 {
+        let fp = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, "shutter_flash".into()));
+        let a = (state.shutter_flash.clamp(0.0, 1.0) * 235.0) as u8;
+        fp.rect_filled(
+            ctx.screen_rect(),
+            0.0,
+            Color32::from_rgba_unmultiplied(255, 246, 222, a),
+        );
+    }
+
     if state.photo_mode && matches!(state.modal, ActiveModal::None) {
         if let Some((msg, _)) = &state.toast {
             egui::Area::new("photo_toast".into())
-                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -24.0))
+                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -52.0))
                 .show(ctx, |ui| {
                     Frame::new()
                         .fill(Color32::from_rgba_premultiplied(24, 15, 9, 205))
@@ -120,10 +132,47 @@ pub fn draw_ui(
                         });
                 });
         }
+        egui::Area::new("photo_hint".into())
+            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -16.0))
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(Color32::from_rgba_premultiplied(18, 11, 7, 165))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(198, 150, 68, 110)))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::symmetric(14, 5))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("Press Space (or A) to Snap Daguerreotype · P / Esc to exit")
+                                .color(PARCHMENT)
+                                .size(11.0),
+                        );
+                    });
+            });
         return actions;
     }
 
     draw_hud(ctx, state, player_pos, player_yaw, hovered, mouse_locked, touch_mode, touch_move, &mut actions);
+
+    // Scenic Ride status pill
+    if matches!(state.modal, ActiveModal::None) && !matches!(state.ride, RideState::Walking) {
+        let msg = match state.ride {
+            RideState::Cableway { .. } => "Aboard Aerial Cableway — Look around · Press Esc / B to Disembark",
+            RideState::SkiffCruise { .. } => "Aboard Steam Skiff Cruise — Look around · Press Esc / B to Return",
+            RideState::Walking => "",
+        };
+        egui::Area::new("ride_status_pill".into())
+            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, if ctx.screen_rect().width() < 960.0 { 102.0 } else { 52.0 }))
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(Color32::from_rgba_premultiplied(24, 15, 9, 224))
+                    .stroke(Stroke::new(1.4_f32, BRASS_LIGHT))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::symmetric(16, 6))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(msg).color(BRASS_LIGHT).size(12.0));
+                    });
+            });
+    }
 
     if !matches!(state.modal, ActiveModal::None) {
         let dim = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, "modal_backdrop".into()));
@@ -140,6 +189,7 @@ pub fn draw_ui(
         ActiveModal::Spyglass => draw_spyglass_modal(ctx, state, &mut actions),
         ActiveModal::Telegraph => draw_telegraph_modal(ctx, state, &mut actions),
         ActiveModal::Help => draw_help_modal(ctx, state, touch_mode, &mut actions),
+        ActiveModal::Settings => draw_settings_modal(ctx, state, &mut actions),
         ActiveModal::Victory => draw_victory_modal(ctx, state, &mut actions),
     }
 
@@ -299,6 +349,14 @@ fn draw_hud(
                         state.modal = ActiveModal::Journal { tab: JournalTab::Map };
                     }
                 }
+                if hud_button_sized(ui, if compact { "Opt" } else { "Settings [O]" }, compact) {
+                    if matches!(state.modal, ActiveModal::Settings) {
+                        state.modal = ActiveModal::None;
+                        actions.modal_closed_by_click = true;
+                    } else {
+                        state.modal = ActiveModal::Settings;
+                    }
+                }
                 if hud_button_sized(ui, if compact { "?" } else { "Help [H]" }, compact) {
                     if matches!(state.modal, ActiveModal::Help) {
                         state.modal = ActiveModal::None;
@@ -437,6 +495,8 @@ fn draw_hud(
                 .show(ctx, |ui| {
                     let cue = if touch_mode {
                         format!("Tap — {}", h.hint)
+                    } else if state.gamepad_connected {
+                        format!("A / Click / E — {}", h.hint)
                     } else {
                         format!("Click or E — {}", h.hint)
                     };
@@ -581,9 +641,9 @@ fn draw_hud(
                     .inner_margin(Margin::symmetric(16, 5))
                     .show(ui, |ui| {
                         let hint = if mouse_locked {
-                            "WASD Move  ·  Click / E Interact  ·  F Lantern  ·  Z/RMB Zoom  ·  P Photo  ·  Esc Cursor  ·  J/H/M"
+                            "WASD Move · Click/E Interact · G Snowball · F Lantern · Z/RMB Zoom · P Photo · O Set · Esc · J/H/M"
                         } else {
-                            "Click Scene Look  ·  WASD Move  ·  Click/E Interact  ·  F Lantern  ·  Z Zoom  ·  P Photo  ·  J/H/M"
+                            "Click Look · WASD Move · E Interact · G Snowball · F Lantern · Z Zoom · P Photo · O Set · J/H/M"
                         };
                         ui.add(
                             egui::Label::new(RichText::new(hint).size(11.5).color(PARCHMENT))
@@ -699,6 +759,19 @@ fn draw_journal_modal(
                 {
                     state.modal = ActiveModal::Journal { tab: JournalTab::Page(6) };
                 }
+                if state.collected_pages[7]
+                    && ui.selectable_label(tab == JournalTab::Page(7), RichText::new("★ VIII").color(EMERALD)).clicked()
+                {
+                    state.modal = ActiveModal::Journal { tab: JournalTab::Page(7) };
+                }
+                let gal_lbl = if state.gallery.is_empty() {
+                    "Gallery".to_string()
+                } else {
+                    format!("Gallery ({})", state.gallery.len())
+                };
+                if ui.selectable_label(tab == JournalTab::Gallery, gal_lbl).clicked() {
+                    state.modal = ActiveModal::Journal { tab: JournalTab::Gallery };
+                }
                 let close_btn = egui::Button::new(if compact { "Close" } else { "Close [Esc]" })
                     .min_size(Vec2::new(72.0, 32.0));
                 if ui.add(close_btn).clicked() {
@@ -726,6 +799,8 @@ fn draw_journal_modal(
                         }
                         ui.label(format!("Journal Leaves: {} / 5", state.pages_found_count()));
                         ui.label(RichText::new(format!("Clockwork Relics: {} / 5", state.relics_found_count())).color(if state.relics_found_count() == 5 { AMBER } else { PARCHMENT }));
+                        ui.label(format!("Wax Cylinders: {} / 4", state.cylinders_found_count()));
+                        ui.label(format!("Weather: {}", state.weather.name()));
                         ui.label(format!("Lighthouse Lens: {}", LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].0));
                         if state.yule_solved {
                             ui.add_space(6.0);
@@ -787,7 +862,148 @@ fn draw_journal_modal(
                             }
                         });
                 }
+                JournalTab::Gallery => {
+                    let body_h = (modal_h - 108.0).max(160.0);
+                    egui::ScrollArea::vertical().max_height(body_h).show(ui, |ui| {
+                        ui.label(
+                            RichText::new("BRASS DAGUERREOTYPE GALLERY")
+                                .size(15.5)
+                                .strong()
+                                .color(BRASS_LIGHT),
+                        );
+                        ui.label(
+                            RichText::new("Press P for Scenic Photo Mode, then Space (or A) to expose a commemorative brass plate.")
+                                .size(12.0)
+                                .italics()
+                                .color(PARCHMENT),
+                        );
+                        ui.add_space(10.0);
+                        if state.gallery.is_empty() {
+                            Frame::new()
+                                .fill(Color32::from_rgba_premultiplied(36, 24, 16, 185))
+                                .stroke(Stroke::new(1.2_f32, BRASS_MID))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(Margin::same(18))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new("No plates exposed yet. Wander the isle, step into Photo Mode [P], and capture a twilight vista.")
+                                            .italics()
+                                            .color(Color32::from_rgb(206, 190, 158)),
+                                    );
+                                });
+                        } else {
+                            let card_w = if compact { (modal_w - 48.0).max(180.0) } else { 210.0 };
+                            ui.horizontal_wrapped(|ui| {
+                                for plate in state.gallery.iter().rev() {
+                                    draw_daguerreotype_card(ui, plate, card_w);
+                                }
+                            });
+                        }
+                    });
+                }
             }
+        });
+}
+
+fn draw_daguerreotype_card(ui: &mut egui::Ui, plate: &Daguerreotype, card_w: f32) {
+    Frame::new()
+        .fill(Color32::from_rgb(228, 210, 172))
+        .stroke(Stroke::new(2.0_f32, BRASS_MID))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_width(card_w);
+            let vig_h = 84.0_f32;
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(card_w - 4.0, vig_h), egui::Sense::hover());
+            let p = ui.painter();
+
+            // Sepia/twilight vignette palette driven by weather
+            let (sky_top, sky_bot, aur_col) = match plate.weather {
+                "Winter Blizzard" => (
+                    Color32::from_rgb(44, 56, 72),
+                    Color32::from_rgb(138, 152, 168),
+                    Color32::from_rgba_unmultiplied(210, 232, 248, 85),
+                ),
+                "Aurora Surge" => (
+                    Color32::from_rgb(14, 30, 48),
+                    Color32::from_rgb(38, 84, 96),
+                    Color32::from_rgba_unmultiplied(78, 242, 186, 130),
+                ),
+                "Golden Sunrise Mist" => (
+                    Color32::from_rgb(66, 54, 62),
+                    Color32::from_rgb(220, 168, 108),
+                    Color32::from_rgba_unmultiplied(255, 224, 150, 95),
+                ),
+                _ => (
+                    Color32::from_rgb(24, 28, 44),
+                    Color32::from_rgb(112, 88, 68),
+                    Color32::from_rgba_unmultiplied(92, 216, 172, 95),
+                ),
+            };
+            p.rect_filled(rect, 2.0, sky_top);
+            let bot_rect = Rect::from_min_max(
+                Pos2::new(rect.left(), rect.center().y),
+                rect.right_bottom(),
+            );
+            p.rect_filled(bot_rect, 2.0, sky_bot);
+
+            // Aurora ribbon arc
+            let shift = ((plate.seed % 17) as f32 - 8.0) * 2.0;
+            let mut rib = Vec::with_capacity(9);
+            for i in 0..9 {
+                let u = i as f32 / 8.0;
+                let x = rect.left() + u * rect.width();
+                let y = rect.top() + 18.0 + (u * 4.5 + shift * 0.1).sin() * 8.0;
+                rib.push(Pos2::new(x, y));
+            }
+            for w in rib.windows(2) {
+                p.line_segment([w[0], w[1]], Stroke::new(5.5_f32, aur_col));
+            }
+
+            // Mountain silhouettes + Clockwork spire silhouette
+            let h1 = 22.0 + (plate.seed % 15) as f32;
+            let h2 = 16.0 + ((plate.seed >> 5) % 18) as f32;
+            let mtn = vec![
+                rect.left_bottom(),
+                Pos2::new(rect.left(), rect.bottom() - h1 * 0.7),
+                Pos2::new(rect.left() + rect.width() * 0.28, rect.bottom() - h1 - 14.0),
+                Pos2::new(rect.left() + rect.width() * 0.56, rect.bottom() - h2 * 0.9),
+                Pos2::new(rect.left() + rect.width() * 0.78, rect.bottom() - h2 - 10.0),
+                Pos2::new(rect.right(), rect.bottom() - 18.0),
+                rect.right_bottom(),
+            ];
+            p.add(egui::Shape::convex_polygon(mtn, Color32::from_rgb(36, 26, 20), Stroke::NONE));
+
+            let sp_x = rect.left() + rect.width() * (0.42 + ((plate.seed % 10) as f32 - 5.0) * 0.03);
+            p.rect_filled(
+                Rect::from_min_max(Pos2::new(sp_x - 3.5, rect.bottom() - 48.0), Pos2::new(sp_x + 3.5, rect.bottom())),
+                0.0,
+                Color32::from_rgb(26, 18, 12),
+            );
+            p.circle_stroke(Pos2::new(sp_x, rect.bottom() - 52.0), 6.0, Stroke::new(1.3_f32, BRASS_LIGHT));
+
+            // Light snow speckles
+            for s in 0..10u32 {
+                let hx = plate.seed.wrapping_mul(2654435761).wrapping_add(s * 97);
+                let sx = rect.left() + ((hx % 97) as f32 / 97.0) * rect.width();
+                let sy = rect.top() + (((hx >> 8) % 83) as f32 / 83.0) * rect.height();
+                p.circle_filled(Pos2::new(sx, sy), 1.1, Color32::from_rgba_unmultiplied(255, 250, 238, 190));
+            }
+            p.rect_stroke(rect, 2.0, Stroke::new(1.2_f32, INK), egui::StrokeKind::Inside);
+
+            ui.add_space(4.0);
+            ui.label(RichText::new(&plate.title).size(11.5).strong().color(INK));
+            ui.label(
+                RichText::new(format!("{} · {} · {}", plate.weather, plate.heading_label, plate.time_str))
+                    .size(10.0)
+                    .color(Color32::from_rgb(92, 66, 35)),
+            );
+            ui.label(
+                RichText::new(format!("Conduits: {}/4", plate.conduits))
+                    .size(9.5)
+                    .italics()
+                    .color(Color32::from_rgb(104, 74, 40)),
+            );
         });
 }
 
@@ -813,6 +1029,7 @@ fn draw_island_map_painter(
     painter.line_segment([to_pt(0.0, 0.0), to_pt(-22.0, -22.0)], Stroke::new(12.0_f32, stone));
     painter.line_segment([to_pt(0.0, 0.0), to_pt(20.0, -20.0)], Stroke::new(11.0_f32, stone));
     painter.line_segment([to_pt(2.5, 27.5), to_pt(14.2, 27.5)], Stroke::new(8.0_f32, stone));
+    painter.line_segment([to_pt(15.4, 29.8), to_pt(20.8, 35.8)], Stroke::new(5.0_f32, Color32::from_rgb(84, 118, 118)));
     painter.line_segment(
         [to_pt(0.0, -13.0), to_pt(0.0, -34.0)],
         Stroke::new(10.0_f32, if state.bridge_lowered { BRASS_MID } else { Color32::from_rgba_unmultiplied(80, 90, 100, 90) }),
@@ -830,6 +1047,7 @@ fn draw_island_map_painter(
         (-22.0, -22.0, 24.0, SAPPHIRE, state.observatory_solved, "Observatory"),
         (20.0, -20.0, 20.0, PARCHMENT, false, "Lookout"),
         (14.2, 27.5, 16.0, AMBER, true, "Lighthouse"),
+        (20.8, 35.8, 12.0, EMERALD, true, "Grotto"),
         (0.0, -42.0, 25.0, BRASS_LIGHT, state.bridge_lowered, "Sanctum"),
     ] {
         let p = to_pt(cx, cz);
@@ -1027,9 +1245,16 @@ fn draw_help_modal(ctx: &egui::Context, state: &mut GameState, touch_mode: bool,
                     ui.label("Tap ☀ Lantern · J Journal & Live Map · ? Help · ♪ Audio");
                 } else {
                     ui.label("WASD / Up-Down Move · Shift Brisk Walk · Mouse Look (Click to Lock, Esc to Free)");
-                    ui.label("Click / E Interact · F Storm Lantern · Z / Right-Click Optical Zoom · P Photo Mode");
-                    ui.label("J Journal & Live Map · M Mute · H Help · Esc Close");
+                    ui.label("Click / E Interact · G Toss Snowball · 1–5 Free-Play Pipe Organ (Conservatory)");
+                    ui.label("F Storm Lantern · Z / Right-Click Zoom · P Photo Mode (Space to Snap) · O Settings");
+                    ui.label("J Journal & Gallery · M Mute · H Help · Esc Close / Disembark");
                 }
+                ui.add_space(10.0);
+                let gp_status = if state.gamepad_connected { "CONNECTED" } else { "READY" };
+                ui.label(RichText::new(format!("GAMEPAD / CONTROLLER ({gp_status})")).strong().color(BRASS_LIGHT));
+                ui.label("Left Stick Move · Right Stick Look · RT/LB/L3 Run · LT Optical Zoom");
+                ui.label("A Interact (or Snap Photo) · B Back / Disembark · X Lantern · RB Snowball · Y / Start Journal");
+                ui.label("LB/RB/D-Pad Tabs · D-Up Photo · D-Down Mute");
                 ui.add_space(12.0);
                 ui.label(RichText::new("FIELD NOTES").strong().color(BRASS_LIGHT));
                 ui.label("Aetherium keeps no simple switches. Listen closely to its chimes, watch its lights, and examine every instrument and scattered leaf you uncover.");
@@ -1040,6 +1265,69 @@ fn draw_help_modal(ctx: &egui::Context, state: &mut GameState, touch_mode: bool,
                     state.modal = ActiveModal::None;
                     actions.modal_closed_by_click = true;
                 }
+            });
+        });
+}
+
+fn draw_settings_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut UiActions) {
+    let screen = ctx.screen_rect();
+    let modal_w = (screen.width() - 36.0).clamp(240.0, 460.0);
+    let modal_h = (screen.height() - 76.0).clamp(220.0, 340.0);
+
+    egui::Window::new("Instrument Settings")
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(modal_w, modal_h))
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical().max_height((modal_h - 60.0).max(160.0)).show(ui, |ui| {
+                ui.label(RichText::new("CAMERA & LOOK").strong().color(BRASS_LIGHT));
+                ui.add_space(4.0);
+                if ui
+                    .add(egui::Slider::new(&mut state.settings.look_sens, 0.35..=2.5).text("Look Sensitivity"))
+                    .changed()
+                {
+                    actions.settings_changed = true;
+                }
+                if ui
+                    .checkbox(&mut state.settings.invert_y, "Invert Y-Axis Look")
+                    .changed()
+                {
+                    actions.settings_changed = true;
+                }
+                ui.add_space(12.0);
+                ui.label(RichText::new("ACOUSTIC LEVELS").strong().color(BRASS_LIGHT));
+                ui.add_space(4.0);
+                if ui
+                    .add(egui::Slider::new(&mut state.settings.master_vol, 0.0..=1.0).text("Master Volume"))
+                    .changed()
+                {
+                    actions.settings_changed = true;
+                }
+                if ui
+                    .add(egui::Slider::new(&mut state.settings.music_vol, 0.0..=1.0).text("Music & Carols"))
+                    .changed()
+                {
+                    actions.settings_changed = true;
+                }
+                if ui
+                    .add(egui::Slider::new(&mut state.settings.ambient_vol, 0.0..=1.0).text("Ambient Wind & Clockwork"))
+                    .changed()
+                {
+                    actions.settings_changed = true;
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Reset Defaults").clicked() {
+                        state.settings = crate::state::UserSettings::default();
+                        actions.settings_changed = true;
+                    }
+                    ui.add_space(12.0);
+                    if ui.add(egui::Button::new("Close [Esc]").min_size(Vec2::new(72.0, 32.0))).clicked() {
+                        state.modal = ActiveModal::None;
+                        actions.modal_closed_by_click = true;
+                    }
+                });
             });
         });
 }

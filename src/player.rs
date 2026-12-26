@@ -22,6 +22,8 @@ pub struct PlayerController {
     pub step_accum: f32,
     pub hovered_idx: Option<usize>,
     pub touch_move: (f32, f32), // (strafe, forward) in [-1.0, 1.0]
+    pub gamepad_move: (f32, f32),
+    pub gamepad_sprint: bool,
     pub zoom_held: bool,
 }
 
@@ -45,6 +47,8 @@ impl PlayerController {
             step_accum: 0.0,
             hovered_idx: None,
             touch_move: (0.0, 0.0),
+            gamepad_move: (0.0, 0.0),
+            gamepad_sprint: false,
             zoom_held: false,
         }
     }
@@ -60,6 +64,8 @@ impl PlayerController {
         self.shake_offset = Vec3::ZERO;
         self.hovered_idx = None;
         self.touch_move = (0.0, 0.0);
+        self.gamepad_move = (0.0, 0.0);
+        self.gamepad_sprint = false;
         self.zoom_held = false;
     }
 
@@ -90,8 +96,8 @@ impl PlayerController {
                 self.yaw -= 1.85 * dt;
             }
 
-            let mut fwd = self.touch_move.1;
-            let mut strafe = self.touch_move.0;
+            let mut fwd = self.touch_move.1 + self.gamepad_move.1;
+            let mut strafe = self.touch_move.0 + self.gamepad_move.0;
             if self.keys.contains(&KeyCode::KeyW) || self.keys.contains(&KeyCode::ArrowUp) {
                 fwd += 1.0;
             }
@@ -110,7 +116,9 @@ impl PlayerController {
                 let mag = raw_len.min(1.0);
                 fwd = (fwd / raw_len) * mag;
                 strafe = (strafe / raw_len) * mag;
-                let shift = self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight);
+                let shift = self.keys.contains(&KeyCode::ShiftLeft)
+                    || self.keys.contains(&KeyCode::ShiftRight)
+                    || self.gamepad_sprint;
                 let stick_run = self.touch_move.0.hypot(self.touch_move.1) > 0.88;
                 let speed = if shift {
                     9.4

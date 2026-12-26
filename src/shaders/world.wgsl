@@ -91,10 +91,11 @@ fn vs_main(in: VsIn, @builtin(instance_index) inst: u32) -> VsOut {
         let box_sz = vec3<f32>(34.0, 16.0, 34.0);
         let t = frame.params.x;
         let seed = fract(sin(dot(in.pos.xz, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+        let snow_int = max(frame.sun_dir.w, 0.35);
         var rel = in.pos;
-        rel.x += t * 0.72 + sin(t * 1.15 + seed * 25.1) * 0.55;
-        rel.y -= t * (1.25 + seed * 0.85);
-        rel.z += t * 0.34 + cos(t * 0.95 + seed * 19.7) * 0.55;
+        rel.x += t * (0.72 * snow_int) + sin(t * 1.15 + seed * 25.1) * (0.55 * snow_int);
+        rel.y -= t * (1.25 + seed * 0.85) * (0.65 + 0.42 * snow_int);
+        rel.z += t * (0.34 * snow_int) + cos(t * 0.95 + seed * 19.7) * (0.55 * snow_int);
         let wrapped = fract((rel - frame.camera_pos.xyz) / box_sz + vec3<f32>(0.5)) - vec3<f32>(0.5);
         let center = frame.camera_pos.xyz + wrapped * box_sz;
         let to_cam_v = frame.camera_pos.xyz - center;
@@ -102,7 +103,7 @@ fn vs_main(in: VsIn, @builtin(instance_index) inst: u32) -> VsOut {
         let dist_fade = smoothstep(0.85, 2.0, dist_c)
             * (1.0 - smoothstep(10.5, 16.5, dist_c))
             * smoothstep(0.15, 0.85, center.y);
-        let sz = select(0.0, in.normal.z, dist_fade > 0.005);
+        let sz = select(0.0, in.normal.z * (0.76 + 0.28 * snow_int), dist_fade > 0.005);
         let to_cam = to_cam_v / max(dist_c, 0.0001);
         let ref_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(to_cam.y) > 0.98);
         let right = normalize(cross(ref_up, to_cam));

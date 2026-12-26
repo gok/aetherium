@@ -63,6 +63,13 @@ pub fn get_terrain_height(x: f32, z: f32, bridge_lowered: bool) -> f32 {
         h = h.max(1.6 + t * 1.0);
     }
 
+    // Tidepool Sea-Cave Grotto rocky shelf SE of Lighthouse Terrace + descending stair ramp
+    h = h.max(smooth_plateau(x, z, 20.8, 35.8, 3.4, 2.8, 0.95));
+    let (gr_t, gr_d) = segment_projection(x, z, 16.6, 30.8, 19.4, 34.0);
+    if gr_d <= 2.0 {
+        h = h.max(2.6 - gr_t * 1.65);
+    }
+
     // West & East causeways
     if (-24.0..=-10.0).contains(&x) && (-1.2..=7.2).contains(&z) {
         h = h.max(4.0);
@@ -133,6 +140,12 @@ pub fn is_walkable(x: f32, z: f32, bridge_lowered: bool, obstacles: &[Obstacle],
     if (x - 14.2).hypot(z - 27.5) <= 4.45 {
         return true;
     }
+    if segment_projection(x, z, 16.6, 30.8, 19.4, 34.0).1 <= 1.45 {
+        return true;
+    }
+    if (x - 20.8).hypot(z - 35.8) <= 3.15 {
+        return true;
+    }
     if x.abs() <= 2.85 && (11.5..=22.4).contains(&z) {
         return true;
     }
@@ -188,7 +201,9 @@ pub fn get_surface_kind(x: f32, z: f32, bridge_lowered: bool) -> SurfaceKind {
 }
 
 pub fn get_region_name(x: f32, z: f32) -> &'static str {
-    if (x - 14.2).hypot(z - 27.5) < 5.8 {
+    if (x - 20.8).hypot(z - 35.8) < 4.5 {
+        "Tidepool Sea-Cave Grotto"
+    } else if (x - 14.2).hypot(z - 27.5) < 5.8 {
         "Harbor Lighthouse"
     } else if x > 3.2 && x < 10.2 && z > 25.4 && z < 29.6 {
         "Lighthouse Trestle"
@@ -526,5 +541,27 @@ mod tests {
 
         assert!(GameState::from_save_string("").is_none());
         assert!(GameState::from_save_string("corrupt garbage data").is_none());
+    }
+
+    #[test]
+    fn grotto_and_new_props_are_walkable() {
+        let scene = crate::scene::WorldScene::new();
+        let ok = |x: f32, z: f32| is_walkable(x, z, true, &scene.obstacles, &scene.walls);
+
+        // Lighthouse terrace outer walls remain sealed except west bridge & SE grotto stair
+        assert!(!ok(19.0, 27.5));
+        assert!(!ok(14.2, 22.8));
+
+        // Walk down SE stair into the Tidepool Sea-Cave Grotto
+        assert!(ok(16.8, 31.0));
+        assert!(ok(18.0, 32.4));
+        assert!(ok(20.8, 35.8));
+        assert_eq!(get_region_name(20.8, 35.8), "Tidepool Sea-Cave Grotto");
+
+        // Plaza Weather-Machine & Pneumatic Mail Station block center, clear adjacent standing spots
+        assert!(!ok(-9.2, -6.2));
+        assert!(ok(-8.0, -5.6));
+        assert!(!ok(9.4, -5.8));
+        assert!(ok(8.2, -5.2));
     }
 }

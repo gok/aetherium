@@ -860,9 +860,247 @@ pub fn synth_error_clunk() -> Vec<f32> {
     out
 }
 
+/// Seamless 16.0s hypnotic winter ambient soundtrack ("Nocturne of the Clockwork Isle").
+pub fn synth_exploration_music() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let dur = 16.0_f32;
+    let n = (sr * dur) as usize;
+    let mut buf = vec![0.0_f32; n];
+
+    // Warm low organ pad progression across 4 bars (4.0s each): Dm9 -> Bbmaj7 -> C6 -> Am7
+    let chords: &[(f32, &[i32])] = &[
+        (0.0, &[38, 45, 50, 53, 57]),
+        (4.0, &[46, 53, 57, 62]),
+        (8.0, &[48, 55, 60, 64]),
+        (12.0, &[45, 52, 55, 60]),
+    ];
+    for &(start, notes) in chords {
+        for &m in notes {
+            mix_note(&mut buf, start, 3.85, midi_freq(m), 0.10, Timbre::PipeOrgan);
+        }
+    }
+    // Delicate crystalline celesta/music-box arpeggios floating over the pads
+    let arp: &[(f32, i32, f32)] = &[
+        (0.5, 69, 0.16), (1.0, 74, 0.14), (1.5, 72, 0.12), (2.25, 69, 0.14), (3.0, 65, 0.12),
+        (4.5, 70, 0.16), (5.0, 74, 0.14), (5.75, 77, 0.15), (6.5, 74, 0.12), (7.25, 69, 0.12),
+        (8.5, 72, 0.16), (9.0, 76, 0.14), (9.75, 79, 0.15), (10.5, 76, 0.12), (11.25, 72, 0.12),
+        (12.5, 69, 0.16), (13.0, 72, 0.14), (13.75, 76, 0.15), (14.5, 74, 0.13), (15.25, 69, 0.12),
+    ];
+    for &(st, m, vel) in arp {
+        mix_note(&mut buf, st, 0.9, midi_freq(m), vel, Timbre::MusicBox);
+    }
+    // Distant winter tubular chime accents
+    mix_note(&mut buf, 0.0, 2.2, midi_freq(62), 0.12, Timbre::TubularBells);
+    mix_note(&mut buf, 8.0, 2.2, midi_freq(64), 0.11, Timbre::TubularBells);
+
+    apply_hall_reverb(&mut buf);
+    let xf = (sr * 0.40) as usize;
+    let head: Vec<f32> = buf[..xf].to_vec();
+    for i in 0..xf {
+        let u = i as f32 / xf as f32;
+        let j = n - xf + i;
+        buf[j] = buf[j] * (1.0 - u) + head[i] * u;
+    }
+    buf
+}
+
+pub fn synth_carol_clockwork_waltz() -> Vec<f32> {
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.9, 69, 0.40), (1.0, 0.9, 74, 0.44), (2.0, 0.9, 76, 0.42),
+        (3.0, 1.9, 77, 0.46), (5.0, 0.9, 76, 0.40),
+        (6.0, 0.9, 74, 0.42), (7.0, 0.9, 72, 0.40), (8.0, 0.9, 69, 0.40),
+        (9.0, 2.8, 70, 0.44),
+        (12.0, 0.9, 67, 0.40), (13.0, 0.9, 72, 0.42), (14.0, 0.9, 74, 0.44),
+        (15.0, 1.9, 76, 0.46), (17.0, 0.9, 74, 0.40),
+        (18.0, 0.9, 72, 0.42), (19.0, 0.9, 69, 0.40), (20.0, 0.9, 64, 0.38),
+        (21.0, 2.8, 62, 0.48),
+    ];
+    let bass: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.8, 50, 0.24), (1.0, 0.7, 57, 0.16), (2.0, 0.7, 62, 0.16),
+        (3.0, 0.8, 50, 0.24), (4.0, 0.7, 57, 0.16), (5.0, 0.7, 62, 0.16),
+        (6.0, 0.8, 48, 0.22), (7.0, 0.7, 55, 0.15), (8.0, 0.7, 60, 0.15),
+        (9.0, 2.6, 46, 0.24),
+        (12.0, 0.8, 43, 0.22), (13.0, 0.7, 55, 0.15), (14.0, 0.7, 58, 0.15),
+        (15.0, 0.8, 45, 0.24), (16.0, 0.7, 52, 0.16), (17.0, 0.7, 57, 0.16),
+        (18.0, 0.8, 45, 0.24), (19.0, 0.7, 52, 0.16), (20.0, 0.7, 55, 0.16),
+        (21.0, 2.8, 50, 0.26), (21.0, 2.8, 57, 0.18),
+    ];
+    synth_score(138.0, &[(Timbre::MusicBox, mel), (Timbre::PipeOrgan, bass)])
+}
+
+pub fn synth_grotto_nocturne() -> Vec<f32> {
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 1.4, 64, 0.36), (1.5, 1.4, 71, 0.34), (3.0, 1.4, 76, 0.38),
+        (4.5, 1.4, 74, 0.34), (6.0, 2.6, 71, 0.36),
+        (9.0, 1.4, 67, 0.34), (10.5, 1.4, 72, 0.36), (12.0, 2.6, 76, 0.40),
+    ];
+    let bells: &[(f32, f32, i32, f32)] = &[
+        (0.0, 2.8, 52, 0.20), (4.5, 2.8, 50, 0.18), (9.0, 2.8, 48, 0.20), (12.0, 2.8, 52, 0.22),
+    ];
+    synth_score(108.0, &[(Timbre::MusicBox, mel), (Timbre::TubularBells, bells)])
+}
+
+pub fn synth_carol_o_holy_night() -> Vec<f32> {
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 1.9, 64, 0.42), (2.0, 0.9, 64, 0.38), (3.0, 1.9, 64, 0.44), (5.0, 0.9, 67, 0.42),
+        (6.0, 1.9, 67, 0.44), (8.0, 0.9, 65, 0.38), (9.0, 0.9, 64, 0.40), (10.0, 0.9, 67, 0.44), (11.0, 0.9, 72, 0.48),
+        (12.0, 2.6, 76, 0.50), (15.0, 2.8, 74, 0.46),
+        (18.0, 3.0, 72, 0.50),
+    ];
+    let organ: &[(f32, f32, i32, f32)] = &[
+        (0.0, 5.8, 48, 0.24), (0.0, 5.8, 55, 0.18),
+        (6.0, 5.8, 41, 0.24), (6.0, 5.8, 53, 0.18),
+        (12.0, 2.8, 48, 0.24), (15.0, 2.8, 43, 0.24),
+        (18.0, 3.0, 48, 0.28), (18.0, 3.0, 52, 0.20), (18.0, 3.0, 55, 0.20),
+    ];
+    synth_score(150.0, &[(Timbre::TubularBells, mel), (Timbre::PipeOrgan, organ)])
+}
+
+pub fn synth_carol_sea_shanty() -> Vec<f32> {
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.95, 62, 0.40), (1.0, 0.95, 67, 0.44), (2.0, 0.95, 67, 0.42), (3.0, 0.95, 67, 0.42),
+        (4.0, 0.95, 71, 0.46), (5.0, 0.95, 69, 0.42), (6.0, 0.95, 67, 0.44), (7.0, 0.95, 64, 0.40),
+        (8.0, 0.95, 62, 0.42), (9.0, 0.95, 64, 0.42), (10.0, 0.95, 66, 0.44), (11.0, 0.95, 69, 0.46),
+        (12.0, 2.8, 67, 0.50),
+    ];
+    let bells: &[(f32, f32, i32, f32)] = &[
+        (0.0, 2.8, 55, 0.22), (4.0, 2.8, 52, 0.20), (8.0, 2.8, 50, 0.22), (12.0, 2.8, 55, 0.26), (12.0, 2.8, 59, 0.18),
+    ];
+    synth_score(176.0, &[(Timbre::MusicBox, mel), (Timbre::TubularBells, bells)])
+}
+
+pub fn synth_freeplay_note(freq: f32, dur: f32, timbre_idx: usize) -> Vec<f32> {
+    let timbre = match timbre_idx % 3 {
+        1 => Timbre::MusicBox,
+        2 => Timbre::TubularBells,
+        _ => Timbre::PipeOrgan,
+    };
+    let tail = match timbre {
+        Timbre::MusicBox => 0.55,
+        Timbre::TubularBells => 1.0,
+        Timbre::PipeOrgan => 0.30,
+    };
+    let len = ((dur + tail) * SAMPLE_RATE as f32) as usize;
+    let mut buf = vec![0.0_f32; len];
+    mix_note(&mut buf, 0.0, dur, freq, 0.56, timbre);
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_train_whistle() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 0.95) as usize;
+    let mut buf = vec![0.0_f32; n];
+    for &(st, dur) in &[(0.02_f32, 0.24_f32), (0.34, 0.42)] {
+        let idx = (st * sr) as usize;
+        let len = (dur * sr) as usize;
+        for j in 0..len {
+            if idx + j >= n { break; }
+            let u = j as f32 / len as f32;
+            let env = (u / 0.10).min(1.0) * ((1.0 - u) / 0.22).clamp(0.0, 1.0);
+            let t = j as f32 / sr;
+            let w = (TAU * 587.33 * t).sin() * 0.34 + (TAU * 880.0 * t).sin() * 0.24 + (TAU * 1174.66 * t).sin() * 0.12;
+            buf[idx + j] += w * env * 0.65;
+        }
+    }
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_pneumatic_whoosh() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 1.15) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let mut rng = SimpleRng(60606);
+    let mut ph = 0.0_f32;
+    let mut lp = 0.0_f32;
+    for (i, s) in buf.iter_mut().enumerate() {
+        let t = i as f32 / sr;
+        let u = i as f32 / n as f32;
+        let thump = if t < 0.14 {
+            ph += TAU * (145.0 - t * 680.0).max(45.0) / sr;
+            ph.sin() * (1.0 - t / 0.14).powi(2) * 0.45
+        } else {
+            0.0
+        };
+        let white = rng.next_signed();
+        lp += (white - lp) * (0.08 + 0.28 * (1.0 - u));
+        let env = (t / 0.05).min(1.0) * (1.0 - u).powf(1.5);
+        *s = (thump + (white - lp * 0.4) * env * 0.32).clamp(-0.9, 0.9);
+    }
+    buf
+}
+
+pub fn synth_snowball_throw() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 0.26) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let mut rng = SimpleRng(13579);
+    let mut lp = 0.0_f32;
+    for (i, s) in buf.iter_mut().enumerate() {
+        let u = i as f32 / n as f32;
+        let white = rng.next_signed();
+        lp += (white - lp) * (0.14 + 0.36 * u);
+        let env = (u * std::f32::consts::PI).sin().powf(1.2);
+        *s = (white - lp * 0.5) * env * 0.28;
+    }
+    buf
+}
+
+pub fn synth_snowball_splash() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 0.72) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let mut rng = SimpleRng(24680);
+    let mut lp = 0.0_f32;
+    let mut ph = 0.0_f32;
+    for (i, s) in buf.iter_mut().enumerate() {
+        let t = i as f32 / sr;
+        let u = i as f32 / n as f32;
+        ph += TAU * (210.0 * (-t * 6.0).exp() + 85.0) / sr;
+        let plop = ph.sin() * (-t * 11.0).exp() * 0.28;
+        let white = rng.next_signed();
+        lp += (white - lp) * 0.26;
+        let spray = lp * (t / 0.02).min(1.0) * (1.0 - u).powf(1.7) * 0.55;
+        *s = (plop + spray).clamp(-0.9, 0.9);
+    }
+    buf
+}
+
+pub fn synth_camera_shutter() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 0.28) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let mut rng = SimpleRng(44444);
+    for &(st, amp, dec) in &[(0.0_f32, 0.42_f32, 160.0_f32), (0.075, 0.26, 120.0)] {
+        let idx = (st * sr) as usize;
+        let len = (0.04 * sr) as usize;
+        for j in 0..len {
+            if idx + j >= n { break; }
+            let t = j as f32 / sr;
+            buf[idx + j] += (rng.next_signed() * 0.65 + (TAU * 1950.0 * t).sin() * 0.35) * (-t * dec).exp() * amp;
+        }
+    }
+    buf
+}
+
+pub fn synth_weather_chime() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 1.45) as usize;
+    let mut buf = vec![0.0_f32; n];
+    mix_note(&mut buf, 0.0, 0.65, 293.66, 0.34, Timbre::TubularBells);
+    mix_note(&mut buf, 0.14, 0.72, 440.00, 0.28, Timbre::TubularBells);
+    mix_note(&mut buf, 0.30, 0.80, 587.33, 0.24, Timbre::MusicBox);
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
 pub struct AudioEngine {
     pub muted: bool,
     ambient_started: bool,
+    music_duck_timer: f32,
+    master_vol: f32,
+    music_vol: f32,
     #[cfg(not(target_arch = "wasm32"))]
     _stream: Option<rodio::OutputStream>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -873,6 +1111,8 @@ pub struct AudioEngine {
     wind_sink: Option<rodio::Sink>,
     #[cfg(not(target_arch = "wasm32"))]
     mech_sink: Option<rodio::Sink>,
+    #[cfg(not(target_arch = "wasm32"))]
+    bgm_sink: Option<rodio::Sink>,
     #[cfg(target_arch = "wasm32")]
     ctx: Option<web_sys::AudioContext>,
     #[cfg(target_arch = "wasm32")]
@@ -881,6 +1121,8 @@ pub struct AudioEngine {
     wind_gain: Option<web_sys::GainNode>,
     #[cfg(target_arch = "wasm32")]
     mech_gain: Option<web_sys::GainNode>,
+    #[cfg(target_arch = "wasm32")]
+    bgm_gain: Option<web_sys::GainNode>,
 }
 
 impl AudioEngine {
@@ -891,22 +1133,30 @@ impl AudioEngine {
                 Ok((stream, handle)) => Self {
                     muted: false,
                     ambient_started: false,
+                    music_duck_timer: 0.0,
+                    master_vol: 0.85,
+                    music_vol: 0.70,
                     _stream: Some(stream),
                     handle: Some(handle),
                     music_sink: None,
                     wind_sink: None,
                     mech_sink: None,
+                    bgm_sink: None,
                 },
                 Err(e) => {
                     log::warn!("Audio disabled (no output device): {e}");
                     Self {
                         muted: false,
                         ambient_started: false,
+                        music_duck_timer: 0.0,
+                        master_vol: 0.85,
+                        music_vol: 0.70,
                         _stream: None,
                         handle: None,
                         music_sink: None,
                         wind_sink: None,
                         mech_sink: None,
+                        bgm_sink: None,
                     }
                 }
             }
@@ -916,10 +1166,14 @@ impl AudioEngine {
             Self {
                 muted: false,
                 ambient_started: false,
+                music_duck_timer: 0.0,
+                master_vol: 0.85,
+                music_vol: 0.70,
                 ctx: None,
                 music_source: None,
                 wind_gain: None,
                 mech_gain: None,
+                bgm_gain: None,
             }
         }
     }
@@ -932,13 +1186,20 @@ impl AudioEngine {
         {
             use rodio::Source;
             if let Some(handle) = &self.handle {
-                if let (Ok(ws), Ok(ms)) = (rodio::Sink::try_new(handle), rodio::Sink::try_new(handle)) {
+                if let (Ok(ws), Ok(ms), Ok(bs)) = (
+                    rodio::Sink::try_new(handle),
+                    rodio::Sink::try_new(handle),
+                    rodio::Sink::try_new(handle),
+                ) {
                     ws.set_volume(0.0);
                     ms.set_volume(0.0);
+                    bs.set_volume(0.0);
                     ws.append(rodio::buffer::SamplesBuffer::new(1, SAMPLE_RATE, synth_ambient_wind_surf()).repeat_infinite());
                     ms.append(rodio::buffer::SamplesBuffer::new(1, SAMPLE_RATE, synth_ambient_clockwork()).repeat_infinite());
+                    bs.append(rodio::buffer::SamplesBuffer::new(1, SAMPLE_RATE, synth_exploration_music()).repeat_infinite());
                     self.wind_sink = Some(ws);
                     self.mech_sink = Some(ms);
+                    self.bgm_sink = Some(bs);
                     self.ambient_started = true;
                 }
             }
@@ -960,24 +1221,39 @@ impl AudioEngine {
                     let _ = src.start();
                     Some(gain)
                 };
-                if let (Some(wg), Some(mg)) = (
+                if let (Some(wg), Some(mg), Some(bg)) = (
                     spawn_loop(synth_ambient_wind_surf()),
                     spawn_loop(synth_ambient_clockwork()),
+                    spawn_loop(synth_exploration_music()),
                 ) {
                     self.wind_gain = Some(wg);
                     self.mech_gain = Some(mg);
+                    self.bgm_gain = Some(bg);
                     self.ambient_started = true;
                 }
             }
         }
     }
 
-    pub fn update_ambient(&mut self, player_pos: glam::Vec3, conduits_lit: usize, awakened: bool) {
+    pub fn update_ambient(
+        &mut self,
+        player_pos: glam::Vec3,
+        conduits_lit: usize,
+        awakened: bool,
+        blizzard: bool,
+        dt: f32,
+        settings: &crate::state::UserSettings,
+    ) {
+        self.master_vol = settings.master_vol.clamp(0.0, 1.0);
+        self.music_vol = settings.music_vol.clamp(0.0, 1.0);
+        if self.music_duck_timer > 0.0 {
+            self.music_duck_timer = (self.music_duck_timer - dt).max(0.0);
+        }
         if !self.ambient_started {
             return;
         }
         if self.muted {
-            self.set_ambient_volumes(0.0, 0.0);
+            self.set_ambient_volumes(0.0, 0.0, 0.0);
             return;
         }
         let x = player_pos.x;
@@ -994,7 +1270,10 @@ impl AudioEngine {
         if d_foundry < 10.0 || d_cons < 10.0 {
             wind_vol -= 0.04;
         }
-        wind_vol = wind_vol.clamp(0.04, 0.22);
+        if blizzard {
+            wind_vol *= 1.75;
+        }
+        wind_vol = (wind_vol * self.master_vol * settings.ambient_vol).clamp(0.0, 0.36);
 
         let foundry_mix = (1.0 - (d_foundry / 16.0).clamp(0.0, 1.0)) * 0.125;
         let plaza_mix = (1.0 - (d_plaza / 15.0).clamp(0.0, 1.0)) * (0.085 + 0.01 * conduits_lit as f32);
@@ -1002,30 +1281,41 @@ impl AudioEngine {
         if awakened {
             mech_vol *= 0.80;
         }
-        mech_vol = mech_vol.clamp(0.0, 0.18);
+        mech_vol = (mech_vol * self.master_vol * settings.ambient_vol).clamp(0.0, 0.24);
 
-        self.set_ambient_volumes(wind_vol, mech_vol);
+        let duck = if self.music_duck_timer > 0.0 { 0.14 } else { 1.0 };
+        let bgm_base = if awakened { 0.20 } else { 0.155 + conduits_lit as f32 * 0.012 };
+        let bgm_vol = (bgm_base * duck * self.master_vol * self.music_vol).clamp(0.0, 0.32);
+
+        self.set_ambient_volumes(wind_vol, mech_vol, bgm_vol);
     }
 
-    fn set_ambient_volumes(&mut self, wind_vol: f32, mech_vol: f32) {
+    fn set_ambient_volumes(&mut self, wind_vol: f32, mech_vol: f32, bgm_vol: f32) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(ws) = &self.wind_sink {
-                ws.set_volume(ws.volume() + (wind_vol - ws.volume()) * 0.12);
+                ws.set_volume(ws.volume() + (wind_vol - ws.volume()) * 0.10);
             }
             if let Some(ms) = &self.mech_sink {
-                ms.set_volume(ms.volume() + (mech_vol - ms.volume()) * 0.12);
+                ms.set_volume(ms.volume() + (mech_vol - ms.volume()) * 0.10);
+            }
+            if let Some(bs) = &self.bgm_sink {
+                bs.set_volume(bs.volume() + (bgm_vol - bs.volume()) * 0.06);
             }
         }
         #[cfg(target_arch = "wasm32")]
         {
             if let Some(wg) = &self.wind_gain {
                 let cur = wg.gain().value();
-                wg.gain().set_value(cur + (wind_vol - cur) * 0.12);
+                wg.gain().set_value(cur + (wind_vol - cur) * 0.10);
             }
             if let Some(mg) = &self.mech_gain {
                 let cur = mg.gain().value();
-                mg.gain().set_value(cur + (mech_vol - cur) * 0.12);
+                mg.gain().set_value(cur + (mech_vol - cur) * 0.10);
+            }
+            if let Some(bg) = &self.bgm_gain {
+                let cur = bg.gain().value();
+                bg.gain().set_value(cur + (bgm_vol - cur) * 0.06);
             }
         }
     }
@@ -1071,6 +1361,9 @@ impl AudioEngine {
                 if let Some(ms) = &self.mech_sink {
                     ms.set_volume(0.0);
                 }
+                if let Some(bs) = &self.bgm_sink {
+                    bs.set_volume(0.0);
+                }
             }
             #[cfg(target_arch = "wasm32")]
             {
@@ -1080,6 +1373,9 @@ impl AudioEngine {
                 if let Some(mg) = &self.mech_gain {
                     mg.gain().set_value(0.0);
                 }
+                if let Some(bg) = &self.bgm_gain {
+                    bg.gain().set_value(0.0);
+                }
             }
         }
     }
@@ -1088,11 +1384,12 @@ impl AudioEngine {
         if self.muted || samples.is_empty() {
             return;
         }
+        let vol = 0.65 * self.master_vol;
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(handle) = &self.handle {
                 if let Ok(sink) = rodio::Sink::try_new(handle) {
-                    sink.set_volume(0.65);
+                    sink.set_volume(vol);
                     sink.append(rodio::buffer::SamplesBuffer::new(1, SAMPLE_RATE, samples));
                     sink.detach();
                 }
@@ -1107,7 +1404,7 @@ impl AudioEngine {
                     if let Ok(src) = ctx.create_buffer_source() {
                         src.set_buffer(Some(&buf));
                         if let Ok(gain) = ctx.create_gain() {
-                            gain.gain().set_value(0.65);
+                            gain.gain().set_value(vol);
                             let _ = src.connect_with_audio_node(&gain);
                             let _ = gain.connect_with_audio_node(&ctx.destination());
                             let _ = src.start();
@@ -1123,11 +1420,13 @@ impl AudioEngine {
         if self.muted || samples.is_empty() {
             return;
         }
+        self.music_duck_timer = (samples.len() as f32 / SAMPLE_RATE as f32) + 0.8;
+        let vol = 0.65 * self.master_vol * self.music_vol;
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(handle) = &self.handle {
                 if let Ok(sink) = rodio::Sink::try_new(handle) {
-                    sink.set_volume(0.55);
+                    sink.set_volume(vol);
                     sink.append(rodio::buffer::SamplesBuffer::new(1, SAMPLE_RATE, samples));
                     self.music_sink = Some(sink);
                 }
@@ -1142,7 +1441,7 @@ impl AudioEngine {
                     if let Ok(src) = ctx.create_buffer_source() {
                         src.set_buffer(Some(&buf));
                         if let Ok(gain) = ctx.create_gain() {
-                            gain.gain().set_value(0.55);
+                            gain.gain().set_value(vol);
                             let _ = src.connect_with_audio_node(&gain);
                             let _ = gain.connect_with_audio_node(&ctx.destination());
                             let _ = src.start();
@@ -1168,6 +1467,19 @@ impl AudioEngine {
     pub fn play_firework_burst(&mut self) { self.play_samples(synth_firework_burst()); }
     pub fn play_carol_greensleeves(&mut self) { self.play_music(synth_carol_greensleeves()); }
     pub fn play_carol_hark_the_herald(&mut self) { self.play_music(synth_carol_hark_the_herald()); }
+    pub fn play_carol_clockwork_waltz(&mut self) { self.play_music(synth_carol_clockwork_waltz()); }
+    pub fn play_grotto_nocturne(&mut self) { self.play_music(synth_grotto_nocturne()); }
+    pub fn play_carol_o_holy_night(&mut self) { self.play_music(synth_carol_o_holy_night()); }
+    pub fn play_carol_sea_shanty(&mut self) { self.play_music(synth_carol_sea_shanty()); }
+    pub fn play_freeplay_note(&mut self, freq: f32, dur: f32, timbre_idx: usize) {
+        self.play_samples(synth_freeplay_note(freq, dur, timbre_idx));
+    }
+    pub fn play_train_whistle(&mut self) { self.play_samples(synth_train_whistle()); }
+    pub fn play_pneumatic_whoosh(&mut self) { self.play_samples(synth_pneumatic_whoosh()); }
+    pub fn play_snowball_throw(&mut self) { self.play_samples(synth_snowball_throw()); }
+    pub fn play_snowball_splash(&mut self) { self.play_samples(synth_snowball_splash()); }
+    pub fn play_camera_shutter(&mut self) { self.play_samples(synth_camera_shutter()); }
+    pub fn play_weather_chime(&mut self) { self.play_samples(synth_weather_chime()); }
     pub fn play_lever(&mut self) { self.play_samples(synth_lever()); }
     pub fn play_valve(&mut self, open: bool) { self.play_samples(synth_valve(open)); }
     pub fn play_steam(&mut self) { self.play_samples(synth_steam_hiss()); }
@@ -1238,7 +1550,7 @@ mod tests {
 
     #[test]
     fn ambient_and_interactive_sfx_synthesize_cleanly() {
-        let tracks: [(&str, Vec<f32>); 15] = [
+        let tracks: [(&str, Vec<f32>); 26] = [
             ("foot_wood", synth_footstep_surface(crate::world::SurfaceKind::Wood)),
             ("foot_grate", synth_footstep_surface(crate::world::SurfaceKind::IronGrate)),
             ("foot_snow", synth_footstep_surface(crate::world::SurfaceKind::SnowStone)),
@@ -1254,6 +1566,17 @@ mod tests {
             ("firework_burst", synth_firework_burst()),
             ("greensleeves", synth_carol_greensleeves()),
             ("hark_the_herald", synth_carol_hark_the_herald()),
+            ("exploration_music", synth_exploration_music()),
+            ("clockwork_waltz", synth_carol_clockwork_waltz()),
+            ("grotto_nocturne", synth_grotto_nocturne()),
+            ("o_holy_night", synth_carol_o_holy_night()),
+            ("sea_shanty", synth_carol_sea_shanty()),
+            ("freeplay_bells", synth_freeplay_note(329.63, 0.4, 2)),
+            ("train_whistle", synth_train_whistle()),
+            ("pneumatic_whoosh", synth_pneumatic_whoosh()),
+            ("snowball_throw", synth_snowball_throw()),
+            ("snowball_splash", synth_snowball_splash()),
+            ("camera_shutter", synth_camera_shutter()),
         ];
         for (name, buf) in tracks {
             assert!(!buf.is_empty(), "{name} should be non-empty");

@@ -3,9 +3,55 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use crate::renderer::{DrawCmd, FrameUniform, MeshId};
 use crate::state::{
-    GameState, InteractAction, CONDUIT_SYMBOLS, LIGHTHOUSE_TINTS, ORGAN_NOTES, RELIC_META,
-    YULE_COLORS, YULE_PATTERNS,
+    GameState, InteractAction, RideState, WeatherMode, CONDUIT_SYMBOLS, CYLINDER_META,
+    LIGHTHOUSE_TINTS, ORGAN_NOTES, ORGAN_TIMBRES, RELIC_META, YULE_COLORS, YULE_PATTERNS,
 };
+
+pub fn cableway_gondola_pos(progress: f32) -> Vec3 {
+    let cab_a = Vec3::new(-15.2, 11.4, -19.0);
+    let cab_b = Vec3::new(15.8, 10.2, -18.8);
+    let u = progress.clamp(0.0, 1.0);
+    let x_loc = u - 0.5;
+    let base = cab_a.lerp(cab_b, u);
+    Vec3::new(base.x, base.y - 1.4 * (1.0 - 4.0 * x_loc * x_loc) - 1.45, base.z)
+}
+
+pub fn skiff_cruise_pose(progress: f32, t: f32) -> (Vec3, f32) {
+    let pts: [Vec2; 8] = [
+        Vec2::new(-6.4, 31.5),
+        Vec2::new(-2.0, 44.0),
+        Vec2::new(28.0, 38.0),
+        Vec2::new(48.0, 4.0),
+        Vec2::new(30.0, -34.0),
+        Vec2::new(0.0, -58.0),
+        Vec2::new(-44.0, -28.0),
+        Vec2::new(-42.0, 16.0),
+    ];
+    let n = pts.len() as f32;
+    let u = progress.rem_euclid(1.0) * n;
+    let i1 = u.floor() as usize % pts.len();
+    let i0 = (i1 + pts.len() - 1) % pts.len();
+    let i2 = (i1 + 1) % pts.len();
+    let i3 = (i1 + 2) % pts.len();
+    let s = u.fract();
+    let catmull = |p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, f: f32| -> Vec2 {
+        let f2 = f * f;
+        let f3 = f2 * f;
+        0.5 * ((2.0 * p1)
+            + (-p0 + p2) * f
+            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * f2
+            + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * f3)
+    };
+    let pos2 = catmull(pts[i0], pts[i1], pts[i2], pts[i3], s);
+    let nxt2 = catmull(pts[i0], pts[i1], pts[i2], pts[i3], (s + 0.04).min(1.0));
+    let dir = (nxt2 - pos2).normalize_or(Vec2::new(0.0, 1.0));
+    // Boat bow points along local -Z, so yaw aligns -Z with `dir`
+    let yaw = (-dir.x).atan2(-dir.y);
+    let bob_y = 0.46 + (t * 1.35).sin() * 0.24 + (t * 1.55 + 1.1).cos() * 0.12;
+    (Vec3::new(pos2.x, bob_y, pos2.y), yaw)
+}
+
+use glam::Vec2;
 use crate::textures::TexId;
 use crate::world::{get_terrain_height, Obstacle, WallSegment};
 
@@ -101,7 +147,7 @@ impl WorldScene {
             let a1 = (i as f32 / lh_segs as f32) * TAU;
             let a2 = ((i + 1) as f32 / lh_segs as f32) * TAU;
             let mid_a = (a1 + a2) * 0.5;
-            if mid_a.cos() < -0.78 {
+            if mid_a.cos() < -0.78 || i == 1 {
                 continue;
             }
             add_wall(
@@ -116,6 +162,22 @@ impl WorldScene {
         add(16.8, 29.2, 0.55); // Bronze Harbor Bell frame
         add(12.6, 30.2, 0.55); // Page VII Lectern
         add(3.8, 10.6, 0.58);  // Brass Sky Mortar
+        // Sea-Cave Grotto outer walls, Page VIII lectern & Sunken Music Box
+        for gi in 0..8 {
+            let ga = (gi as f32 / 8.0) * TAU;
+            // Skip NW stair entry facing (-1, -1)
+            if ga.cos() < -0.35 && ga.sin() < -0.35 {
+                continue;
+            }
+            add(20.8 + ga.cos() * 3.55, 35.8 + ga.sin() * 3.55, 0.72);
+        }
+        add(22.6, 36.2, 0.52); // Page VIII Lectern
+        add(19.6, 37.4, 0.52); // Sunken Brass Music Box
+        // Plaza Weather-Machine, Pneumatic Tube Station & Cableway boarding posts
+        add(-9.2, -6.2, 0.72);
+        add(9.4, -5.8, 0.72);
+        add(-14.8, -18.8, 0.50);
+        add(15.6, -18.4, 0.50);
         // Welcome Arch plinths, semaphore post, and pier cargo crates/barrels
         add(-3.3, 22.2, 0.72);
         add(3.3, 22.2, 0.72);
@@ -444,6 +506,59 @@ impl WorldScene {
                 Vec3::new(0.55, 0.85, 0.55), name, "Collect",
             ));
         }
+
+        // Grand Solstice Wonders: Weather-Machine, Pneumatic Tube, Yule Train, Snowball Pile, Rides, Grotto, Timbre & Cylinders
+        self.interactables.push(Interactable::from_center(
+            InteractAction::CycleWeather, Vec3::new(-9.2, 5.2, -6.2),
+            Vec3::new(0.75, 1.1, 0.75), "Brass Weather-Machine", "Shift weather",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::FirePneumaticTube, Vec3::new(9.4, 5.2, -5.8),
+            Vec3::new(0.75, 1.1, 0.75), "Pneumatic Mail Station", "Dispatch capsule",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::ToggleYuleTrain, Vec3::new(-6.0, 4.75, -2.4),
+            Vec3::new(0.65, 0.85, 0.65), "Yule Train Switch", "Switch speed",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::ThrowSnowball, Vec3::new(2.6, p_y(2.6, 20.6) + 0.55, 20.6),
+            Vec3::new(0.85, 0.85, 0.85), "Frosty Snowball Pile", "Toss snowball",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::BoardCableway(0), Vec3::new(-14.8, 7.6, -18.8),
+            Vec3::new(0.8, 1.2, 0.8), "Aerial Cableway (Observatory)", "Board gondola",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::BoardCableway(1), Vec3::new(15.6, 6.6, -18.4),
+            Vec3::new(0.8, 1.2, 0.8), "Aerial Cableway (Lookout)", "Board gondola",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::BoardSteamSkiff, Vec3::new(-2.85, 2.35, 31.5),
+            Vec3::new(0.75, 1.0, 0.75), "Steam Skiff Mooring Bell", "Board skiff cruise",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::CollectPage(7), Vec3::new(22.6, 1.95, 36.2),
+            Vec3::new(0.65, 0.95, 0.65), "Weathered Ledger Leaf", "Read",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::PlayGrottoMusicBox, Vec3::new(19.6, 1.55, 37.4),
+            Vec3::new(0.65, 0.95, 0.65), "Sunken Brass Music Box", "Wind key",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::CycleOrganTimbre, Vec3::new(31.4, 5.25, -0.4),
+            Vec3::new(0.7, 1.05, 0.7), "Harmonic Timbre Stop", "Switch instrument",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::CyclePhonographTrack, Vec3::new(5.8, 5.05, -1.25),
+            Vec3::new(0.65, 0.85, 0.65), "Wax Cylinder Rack", "Change cylinder",
+        ));
+        for (i, &(name, _, [cx, cz])) in CYLINDER_META.iter().enumerate() {
+            let cy = p_y(cx, cz) + 0.72;
+            self.interactables.push(Interactable::from_center(
+                InteractAction::CollectCylinder(i), Vec3::new(cx, cy, cz),
+                Vec3::new(0.55, 0.75, 0.55), format!("Wax Cylinder — {name}"), "Collect",
+            ));
+        }
     }
 
     pub fn update_labels(&mut self, state: &GameState) {
@@ -523,6 +638,23 @@ impl WorldScene {
                 InteractAction::CollectRelic(i) => {
                     item.enabled = !state.collected_relics[i.min(4)];
                 }
+                InteractAction::CycleWeather => {
+                    item.label = format!("Weather-Machine — {}", state.weather.name());
+                }
+                InteractAction::ToggleYuleTrain => {
+                    let lbl = ["Idle", "Cruise", "Express"][state.train_speed_mode.min(2)];
+                    item.label = format!("Yule Train — {lbl}");
+                }
+                InteractAction::CycleOrganTimbre => {
+                    item.label = format!("Timbre Stop — {}", ORGAN_TIMBRES[state.organ_timbre.min(2)]);
+                }
+                InteractAction::CollectCylinder(i) => {
+                    item.enabled = !state.collected_cylinders[i.min(3)];
+                }
+                InteractAction::CyclePhonographTrack => {
+                    let n = state.collected_cylinders.iter().filter(|&&b| b).count();
+                    item.label = format!("Wax Cylinder Rack ({n}/4 Found)");
+                }
                 _ => {}
             }
         }
@@ -579,6 +711,20 @@ impl WorldScene {
         state.phono_spin_timer = (state.phono_spin_timer - dt).max(0.0);
         state.fireworks_timer = (state.fireworks_timer - dt).max(0.0);
         state.orrery_ripple_timer = (state.orrery_ripple_timer - dt).max(0.0);
+        state.pneumatic_timer = (state.pneumatic_timer - dt).max(0.0);
+        state.shutter_flash = (state.shutter_flash - dt * 2.8).max(0.0);
+        let train_spd = match state.train_speed_mode {
+            0 => 0.0,
+            2 => 1.85,
+            _ => 0.72,
+        };
+        state.train_angle = (state.train_angle + dt * train_spd) % TAU;
+        if let Some((_, rem)) = &mut state.splash_pos {
+            *rem -= dt;
+            if *rem <= 0.0 {
+                state.splash_pos = None;
+            }
+        }
         state.camera_shake = (state.camera_shake - dt * 0.85).max(0.0);
         for vb in &mut state.valve_burst {
             *vb = (*vb - dt * 1.45).max(0.0);
@@ -602,7 +748,10 @@ impl WorldScene {
         cam_pos: Vec3,
         hovered: Option<InteractAction>,
     ) -> (FrameUniform, Vec<DrawCmd>) {
-        let dawn = state.dawn_blend;
+        let dawn = match state.weather {
+            WeatherMode::GoldenMist => state.dawn_blend.max(0.56),
+            _ => state.dawn_blend,
+        };
         let sun_dir = Vec3::new(-0.75, 0.42 + dawn * 0.16, -0.35).normalize();
         let light_target = Vec3::new(0.0, 4.0, -4.0);
         let light_pos = light_target + sun_dir * 82.0;
@@ -684,13 +833,15 @@ impl WorldScene {
             pl_col[i] = [col[0], col[1], col[2], *inten];
         }
 
-        let aurora_boost = if state.yule_solved {
+        let aurora_boost = if state.yule_solved || state.weather == WeatherMode::AuroraSurge {
             1.0
         } else {
             state.conduits_lit_count() as f32 * 0.22
         };
         let yule_aurora_mode = if state.yule_solved {
             1.0 + state.yule_pattern as f32
+        } else if state.weather == WeatherMode::AuroraSurge {
+            1.0
         } else {
             0.0
         };
@@ -698,12 +849,12 @@ impl WorldScene {
             view_proj: view_proj.to_cols_array_2d(),
             light_view_proj: light_view_proj.to_cols_array_2d(),
             camera_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 1.0],
-            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, 0.0],
+            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, state.weather.snow_intensity()],
             sun_color: [1.0, 0.84, 0.64, 2.5 + dawn * 1.0],
             sky_color: [0.40, 0.58, 0.90, yule_aurora_mode],
-            ground_color: [0.23, 0.26, 0.34, 1.0],
+            ground_color: [0.23, 0.26, 0.34, state.weather.wave_chop()],
             fog_color: [0.14 + dawn * 0.28, 0.18 + dawn * 0.22, 0.27 + dawn * 0.14, aurora_boost],
-            params: [t, dawn, 0.0076, 1.06],
+            params: [t, dawn, state.weather.fog_density(), 1.06],
             pl_pos_range: pl_pos,
             pl_col_int: pl_col,
         };
@@ -1014,7 +1165,7 @@ impl WorldScene {
             draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(px, 3.05, pz, 0.14, 0.90, 0.14)).pbr(0.76, 0.34).no_shadow());
             draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::Brass, tr(px, 3.55, pz, 0.16, 0.16, 0.16)).pbr(0.86, 0.22).no_shadow());
             let mid_a = (a1 + a2) * 0.5;
-            if mid_a.cos() >= -0.78 {
+            if mid_a.cos() >= -0.78 && i != 1 {
                 let p2x = lh_x + a2.cos() * 4.65;
                 let p2z = lh_z + a2.sin() * 4.65;
                 let span = (p2x - px).hypot(p2z - pz) + 0.04;
@@ -1069,12 +1220,21 @@ impl WorldScene {
                     .volumetric(),
             );
         }
-        // Bobbing steam skiff synced with larger harbor swells, glowing portholes & spinning propeller
-        let bob_y = 0.46 + (t * 1.35).sin() * 0.24 + (t * 1.55 + 1.1).cos() * 0.12;
-        let skiff_rot = Quat::from_rotation_y(0.22)
+        // Bobbing / cruising Steam Skiff (rides closed scenic harbor loop when aboard!)
+        let (skiff_pos, skiff_yaw) = match state.ride {
+            RideState::SkiffCruise { progress } => skiff_cruise_pose(progress, t),
+            _ => {
+                let bob_y = 0.46 + (t * 1.35).sin() * 0.24 + (t * 1.55 + 1.1).cos() * 0.12;
+                (Vec3::new(-6.4, bob_y, 31.5), 0.22)
+            }
+        };
+        let skiff_rot = Quat::from_rotation_y(skiff_yaw)
             * Quat::from_rotation_x((t * 1.35 + 0.6).cos() * 0.065)
             * Quat::from_rotation_z((t * 1.55).sin() * 0.085);
-        let skiff_m = Mat4::from_rotation_translation(skiff_rot, Vec3::new(-6.4, bob_y, 31.5));
+        let skiff_m = Mat4::from_rotation_translation(skiff_rot, skiff_pos);
+        // Arrival Pier Steam Skiff Mooring Bell
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(-2.85, 2.0, 31.5, 0.12, 0.85, 0.12)).pbr(0.76, 0.34).no_shadow());
+        draws.push(hl(DrawCmd::opaque(MeshId::Cone, TexId::Brass, tr(-2.85, 2.52, 31.5, 0.38, 0.36, 0.38)).pbr(0.88, 0.18).no_shadow(), InteractAction::BoardSteamSkiff));
         draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, skiff_m * tr(0.0, 0.0, 0.0, 2.1, 0.85, 5.2)).pbr(0.05, 0.72));
         draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Brass, skiff_m * trr(0.0, 0.05, -3.25, Quat::from_rotation_x(-FRAC_PI_2), 1.9, 1.6, 0.8)).pbr(0.85, 0.24));
         draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, skiff_m * tr(0.0, 1.3, 0.5, 0.48, 2.2, 0.48)).pbr(0.84, 0.26));
@@ -2794,11 +2954,19 @@ impl WorldScene {
         let cab_sag_scale = 10.0_f32;
         let cab_sag = 0.14 * cab_sag_scale;
         draws.push(DrawCmd::opaque(MeshId::Catenary, TexId::Brass, trr(cab_mid.x, cab_mid.y, cab_mid.z, Quat::from_rotation_y(cab_yaw) * Quat::from_rotation_z(cab_pitch), cab_span, cab_sag_scale, 1.0)).pbr(0.86, 0.22));
-        let u_sh = 0.5 + 0.40 * (t * 0.22).sin();
+        let u_sh = match state.ride {
+            RideState::Cableway { progress, .. } => progress.clamp(0.0, 1.0),
+            _ => 0.5 + 0.40 * (t * 0.22).sin(),
+        };
         let x_loc = u_sh - 0.5;
         let sh_base = cab_a.lerp(cab_b, u_sh);
         let sh_pos = Vec3::new(sh_base.x, sh_base.y - cab_sag * (1.0 - 4.0 * x_loc * x_loc), sh_base.z);
         let sh_m = Mat4::from_rotation_translation(Quat::from_rotation_y(cab_yaw), sh_pos);
+        // Boarding posts at Observatory & Lookout stations
+        draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(-14.8, 7.25, -18.8, 0.22, 1.4, 0.22)).pbr(0.86, 0.22).no_shadow(), InteractAction::BoardCableway(0)));
+        draws.push(hl(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(-14.8, 8.05, -18.8, 0.24, 0.24, 0.24)).color(0.38, 0.84, 1.0, 1.0).emissive(0.32, 0.78, 1.0, 2.1).unlit().no_shadow(), InteractAction::BoardCableway(0)));
+        draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(15.6, 6.25, -18.4, 0.22, 1.4, 0.22)).pbr(0.86, 0.22).no_shadow(), InteractAction::BoardCableway(1)));
+        draws.push(hl(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(15.6, 7.05, -18.4, 0.24, 0.24, 0.24)).color(0.38, 0.84, 1.0, 1.0).emissive(0.32, 0.78, 1.0, 2.1).unlit().no_shadow(), InteractAction::BoardCableway(1)));
         for tx in [-0.45_f32, 0.45_f32] {
             draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, sh_m * trr(tx, 0.10, 0.0, Quat::from_rotation_z(t * 2.4), 0.34, 0.34, 0.20)).pbr(0.86, 0.22));
         }
@@ -3189,6 +3357,139 @@ impl WorldScene {
                     );
                 }
             }
+        }
+
+        // Camera-wrapped 3D Falling Snowfield (1 single draw call for 750 snowflakes!)
+        // Miniature Clockwork Yule Train looping on brass rail ring around Grand Yule Tree
+        let tr_c = Vec3::new(-8.4, 4.10, -2.4);
+        let tr_r = 2.25_f32;
+        draws.push(DrawCmd::opaque(MeshId::TorusHi, TexId::Brass, tr(tr_c.x, tr_c.y + 0.04, tr_c.z, tr_r, 0.14, tr_r)).pbr(0.86, 0.22).no_shadow());
+        for car in 0..3 {
+            let ang = state.train_angle - car as f32 * 0.34;
+            let cx = tr_c.x + ang.cos() * tr_r;
+            let cz = tr_c.z + ang.sin() * tr_r;
+            let cyaw = -ang;
+            let cm = Mat4::from_rotation_translation(Quat::from_rotation_y(cyaw), Vec3::new(cx, tr_c.y + 0.22, cz));
+            if car == 0 {
+                // Copper locomotive boiler + brass funnel + headlamp + puffing miniature steam
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, cm * tr(0.0, -0.06, 0.0, 0.34, 0.16, 0.62)).pbr(0.78, 0.32).no_shadow());
+                draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, cm * trr(0.0, 0.14, 0.08, Quat::from_rotation_x(FRAC_PI_2), 0.28, 0.44, 0.28)).pbr(0.72, 0.28).no_shadow());
+                draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, cm * tr(0.0, 0.32, 0.22, 0.10, 0.26, 0.10)).pbr(0.88, 0.18).no_shadow());
+                draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::White, cm * tr(0.0, 0.14, 0.32, 0.10, 0.10, 0.10)).color(1.0, 0.88, 0.50, 1.0).emissive(1.0, 0.82, 0.40, 2.4).unlit().no_shadow());
+                if state.train_speed_mode > 0 {
+                    for k in 0..3 {
+                        let sp = ((t * 1.3 + k as f32 * 0.33) % 1.0).clamp(0.0, 1.0);
+                        let wpos = cm.transform_point3(Vec3::new(0.0, 0.46, 0.22)) + Vec3::Y * (sp * 1.15);
+                        push_steam_puff(&mut draws, wpos, 0.20 + sp * 0.48, [0.98, 0.96, 0.94], steam_env(sp) * 0.52, sp * 2.0 + k as f32, sp, 211.0 + k as f32, 1.0);
+                    }
+                }
+            } else if car == 1 {
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, cm * tr(0.0, 0.06, 0.0, 0.32, 0.26, 0.48)).color(0.26, 0.18, 0.12, 1.0).no_shadow());
+            } else {
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, cm * tr(0.0, 0.10, 0.0, 0.34, 0.34, 0.52)).color(0.76, 0.12, 0.14, 1.0).no_shadow());
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, cm * tr(0.0, 0.29, 0.0, 0.38, 0.05, 0.56)).pbr(0.86, 0.22).no_shadow());
+            }
+        }
+        // Track switch lever beside Yule Tree rail
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(-6.0, 4.30, -2.4, 0.30, 0.50, 0.30)).pbr(0.76, 0.34).no_shadow());
+        draws.push(hl(DrawCmd::opaque(MeshId::SphereLo, TexId::Brass, tr(-6.0, 4.78, -2.4, 0.20, 0.20, 0.20)).color(1.0, 0.86, 0.42, 1.0).emissive(1.0, 0.72, 0.24, 1.1).unlit().no_shadow(), InteractAction::ToggleYuleTrain));
+
+        // Brass Weather-Machine (-9.2, 4.05, -6.2)
+        let wm_col = match state.weather {
+            WeatherMode::Twilight => [0.58, 0.72, 1.0],
+            WeatherMode::Blizzard => [0.68, 0.94, 1.0],
+            WeatherMode::AuroraSurge => [0.16, 0.96, 0.68],
+            WeatherMode::GoldenMist => [1.0, 0.80, 0.34],
+        };
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(-9.2, 4.38, -6.2, 0.88, 0.66, 0.88)).uv_scale(0.6).triplanar().no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(-9.2, 5.10, -6.2, 0.26, 0.95, 0.26)).pbr(0.86, 0.22).no_shadow());
+        draws.push(hl(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(-9.2, 5.65, -6.2, Quat::from_rotation_y(t * 0.9) * Quat::from_rotation_x(FRAC_PI_2), 0.46, 0.30, 0.46)).pbr(0.88, 0.18).no_shadow(), InteractAction::CycleWeather));
+        draws.push(hl(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(-9.2, 5.65, -6.2, 0.50, 0.50, 0.50)).color(wm_col[0] * 0.4 + 0.2, wm_col[1] * 0.4 + 0.2, wm_col[2] * 0.4 + 0.2, 1.0).emissive(wm_col[0], wm_col[1], wm_col[2], 2.2).unlit().no_shadow(), InteractAction::CycleWeather));
+
+        // Pneumatic Brass Message-Tube Station (9.4, 4.05, -5.8) + zipping message capsule
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(9.4, 4.38, -5.8, 0.88, 0.66, 0.88)).uv_scale(0.6).triplanar().no_shadow());
+        draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, tr(9.4, 5.65, -5.8, 0.36, 2.2, 0.36)).pbr(0.72, 0.28).no_shadow(), InteractAction::FirePneumaticTube));
+        draws.push(hl(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(9.4, 6.72, -5.8, 0.26, 0.36, 0.26)).pbr(0.88, 0.18).no_shadow(), InteractAction::FirePneumaticTube));
+        if state.pneumatic_timer > 0.0 {
+            let pu = ((3.6 - state.pneumatic_timer) / 3.6).clamp(0.0, 1.0);
+            let p_start = Vec3::new(9.4, 6.8, -5.8);
+            let p_mid = Vec3::new(14.0, 11.2, 0.5);
+            let p_end = Vec3::new(28.0, 7.6, 4.0);
+            let cap_p = (1.0 - pu) * (1.0 - pu) * p_start + 2.0 * (1.0 - pu) * pu * p_mid + pu * pu * p_end;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::White, tr(cap_p.x, cap_p.y, cap_p.z, 0.34, 0.64, 0.34)).color(1.0, 0.90, 0.52, 1.0).emissive(1.0, 0.82, 0.34, 3.0).unlit().no_shadow());
+            let cfc = (cam_pos.x - cap_p.x).atan2(cam_pos.z - cap_p.z);
+            draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(cap_p.x, cap_p.y, cap_p.z, Quat::from_rotation_y(cfc), 2.2, 2.2, 1.0)).color(1.0, 0.84, 0.42, 0.55).emissive(1.0, 0.78, 0.30, 1.8).unlit().translucent());
+        }
+
+        // Hidden Tidepool Sea-Cave Grotto SE of Lighthouse Terrace (20.8, 0.95, 35.8)
+        for step in 0..5 {
+            let su = step as f32 / 4.0;
+            let sx = 16.6 + su * 2.8;
+            let sz = 30.8 + su * 3.2;
+            let sy = 2.6 - su * 1.65;
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Stone, trr(sx, sy - 0.14, sz, Quat::from_rotation_y(-0.82), 1.9, 0.32, 0.85)).uv_scale(0.8).triplanar().no_shadow());
+        }
+        // Vaulted basalt sea-cave arch & glowing bioluminescent tidepool crystals
+        for &(bx, by, bz, sx, sy, sz, ry) in &[
+            (23.0_f32, 2.4_f32, 34.4_f32, 2.6_f32, 3.4_f32, 2.8_f32, 0.4_f32),
+            (23.2, 2.5, 37.6, 2.8, 3.6, 2.6, 1.8),
+            (20.6, 2.3, 39.2, 3.2, 3.2, 2.4, 2.4),
+            (18.0, 2.2, 37.2, 2.4, 3.0, 2.5, 0.9),
+            (21.4, 4.3, 36.2, 5.4, 1.8, 4.8, 0.6),
+        ] {
+            draws.push(DrawCmd::opaque(MeshId::Boulder, TexId::CliffRock, trr(bx, by, bz, Quat::from_rotation_y(ry), sx, sy, sz)).uv_scale(0.32).triplanar().no_shadow());
+        }
+        for (ci, &(cx, cy, cz, h)) in [
+            (22.2_f32, 1.25_f32, 34.8_f32, 0.72_f32),
+            (22.8, 1.18, 37.8, 0.84),
+            (20.4, 1.22, 38.2, 0.68),
+            (18.8, 1.15, 36.4, 0.56),
+            (21.5, 3.55, 35.8, 0.52),
+            (20.2, 3.50, 36.8, 0.48),
+        ].iter().enumerate() {
+            let pulse = 0.76 + 0.24 * (t * 1.9 + ci as f32 * 1.3).sin();
+            draws.push(DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(cx, cy, cz, Quat::from_rotation_y(ci as f32), 0.24, h, 0.24)).color(0.18, 0.96, 0.88, 1.0).emissive(0.12, 0.92, 0.82, 2.4 * pulse).unlit().no_shadow());
+        }
+        // Page VIII lectern & Sunken Brass Music Box inside Sea-Cave Grotto
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(22.6, 1.45, 36.2, 0.36, 1.0, 0.36)).pbr(0.84, 0.26).no_shadow());
+        draws.push(hl(DrawCmd::opaque(MeshId::Box, TexId::White, trr(22.6, 2.02, 36.2, Quat::from_rotation_y(-2.1) * Quat::from_rotation_x(0.42), 0.48, 0.03, 0.36)).color(0.96, 0.90, 0.74, 1.0).emissive(0.4, 0.94, 0.86, 0.85), InteractAction::CollectPage(7)));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, tr(19.6, 1.32, 37.4, 0.68, 0.52, 0.52)).color(0.38, 0.22, 0.14, 1.0).no_shadow());
+        draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, trr(19.6, 1.66, 37.4, Quat::from_rotation_z(FRAC_PI_2), 0.24, 0.42, 0.24)).pbr(0.88, 0.18).no_shadow(), InteractAction::PlayGrottoMusicBox));
+
+        // Frosty Snowball Pile (2.6, y, 20.6) + In-flight snowballs + Ocean splash ring
+        let sb_y = get_terrain_height(2.6, 20.6, false);
+        for &(ox, oy, oz, r) in &[(0.0_f32, 0.16_f32, 0.0_f32, 0.30_f32), (-0.22, 0.12, 0.16, 0.24), (0.20, 0.12, 0.14, 0.24), (0.04, 0.32, 0.08, 0.22)] {
+            draws.push(hl(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(2.6 + ox, sb_y + oy, 20.6 + oz, r, r, r)).color(0.92, 0.96, 1.0, 1.0).pbr(0.0, 0.72).no_shadow(), InteractAction::ThrowSnowball));
+        }
+        for sb in &state.snowballs {
+            draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(sb.pos.x, sb.pos.y, sb.pos.z, 0.20, 0.20, 0.20)).color(0.95, 0.98, 1.0, 1.0).emissive(0.8, 0.9, 1.0, 0.25).no_shadow());
+        }
+        if let Some((sp, rem)) = state.splash_pos {
+            let u = (1.0 - rem / 0.9).clamp(0.0, 1.0);
+            let r = 0.4 + u * 2.4;
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::White, tr(sp.x, 0.22, sp.z, r, 0.35, r)).color(0.92, 0.97, 1.0, (1.0 - u) * 0.85).emissive(0.85, 0.94, 1.0, 1.1 * (1.0 - u)).unlit().translucent());
+        }
+
+        // Conservatory Harmonic Timbre Stop + Plaza Phonograph Wax Cylinder Rack
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(31.4, 4.60, -0.4, 0.28, 1.05, 0.28)).pbr(0.86, 0.22).no_shadow());
+        draws.push(hl(DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(31.4, 5.26, -0.4, Quat::from_rotation_y(t * 1.4), 0.28, 0.36, 0.28)).color(0.26, 0.94, 0.72, 1.0).emissive(0.22, 0.90, 0.66, 1.9).unlit().no_shadow(), InteractAction::CycleOrganTimbre));
+        draws.push(hl(DrawCmd::opaque(MeshId::Box, TexId::Wood, tr(5.8, 4.92, -1.25, 0.68, 0.22, 0.36)).color(0.38, 0.22, 0.14, 1.0).no_shadow(), InteractAction::CyclePhonographTrack));
+        for ci in 0..4 {
+            let cx = 5.58 + ci as f32 * 0.145;
+            let got = state.collected_cylinders[ci];
+            draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(cx, 5.10, -1.25, 0.09, 0.22, 0.09)).color(if got { 1.0 } else { 0.22 }, if got { 0.84 } else { 0.18 }, if got { 0.32 } else { 0.14 }, 1.0).emissive(1.0, 0.80, 0.28, if got { 1.4 } else { 0.05 }).no_shadow(), InteractAction::CyclePhonographTrack));
+        }
+
+        // 4 Collectible Wax Cylinders scattered across the isle
+        for (ci, &(_, _, [cx, cz])) in CYLINDER_META.iter().enumerate() {
+            if state.collected_cylinders[ci] {
+                continue;
+            }
+            let cy = get_terrain_height(cx, cz, false);
+            let act = InteractAction::CollectCylinder(ci);
+            let bob = (t * 2.2 + ci as f32).sin() * 0.07;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(cx, cy + 0.14, cz, 0.42, 0.24, 0.42)).pbr(0.86, 0.22).no_shadow());
+            draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::White, trr(cx, cy + 0.62 + bob, cz, Quat::from_rotation_y(t * 1.8) * Quat::from_rotation_z(0.28), 0.20, 0.44, 0.20)).color(1.0, 0.86, 0.42, 1.0).emissive(1.0, 0.78, 0.32, 2.0).unlit().no_shadow(), act));
         }
 
         // Camera-wrapped 3D Falling Snowfield (1 single draw call for 750 snowflakes!)

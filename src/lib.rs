@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod gamepad;
 pub mod geometry;
 pub mod player;
 pub mod renderer;
@@ -19,10 +20,14 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use audio::AudioEngine;
+use gamepad::GamepadManager;
 use player::PlayerController;
 use renderer::Renderer;
 use scene::WorldScene;
-use state::{ActiveModal, GameState, InteractAction, JournalTab, PendingMelody, ORGAN_NOTES};
+use state::{
+    ActiveModal, Daguerreotype, GameState, InteractAction, JournalTab, PendingMelody, RideState,
+    Snowball, COMPASS_LABELS, CYLINDER_META, ORGAN_NOTES, ORGAN_TIMBRES,
+};
 use textures::{
     render_astrolabe_readout_rgba, render_beacon_seal_rgba, render_chronometer_dial_rgba,
     render_gauge_rgba, render_pipe_plaque_rgba, render_valve_plaque_rgba, render_vault_seal_rgba,
@@ -166,6 +171,7 @@ pub struct App {
     scene: WorldScene,
     player: PlayerController,
     audio: AudioEngine,
+    gamepad: GamepadManager,
     last_frame: Instant,
     init_started: bool,
     prev_modal_open: bool,
@@ -397,6 +403,7 @@ impl App {
             scene,
             player: PlayerController::new(),
             audio: AudioEngine::new(),
+            gamepad: GamepadManager::new(),
             last_frame: Instant::now(),
             init_started: false,
             prev_modal_open: false,
@@ -419,6 +426,114 @@ impl App {
 
     fn save_progress(&self) {
         save_state_to_storage(&self.state);
+    }
+
+    fn throw_snowball(&mut self) {
+        self.audio.unlock();
+        if self.state.snowballs.len() >= 6 {
+            self.state.snowballs.remove(0);
+        }
+        let fwd = self.player.forward();
+        self.state.snowballs.push(Snowball {
+            pos: self.player.eye_pos() + fwd * 0.7,
+            vel: fwd * 21.0 + Vec3::Y * 3.8,
+            age: 0.0,
+        });
+        self.audio.play_snowball_throw();
+    }
+
+    fn disembark_ride(&mut self) {
+        match self.state.ride {
+            RideState::Walking => {}
+            RideState::Cableway { progress, .. } => {
+                self.state.ride = RideState::Walking;
+                if progress < 0.5 {
+                    let y = world::get_terrain_height(-15.0, -18.2, self.state.bridge_lowered);
+                    self.player.pos = Vec3::new(-15.0, y + self.player.eye_height, -18.2);
+                    self.state.show_toast("Stepped off the gondola onto the Observatory Terrace.", 2.6);
+                } else {
+                    let y = world::get_terrain_height(15.6, -18.0, self.state.bridge_lowered);
+                    self.player.pos = Vec3::new(15.6, y + self.player.eye_height, -18.0);
+                    self.state.show_toast("Stepped off the gondola onto the Artificer's Lookout.", 2.6);
+                }
+                self.audio.play_footstep_surface(world::SurfaceKind::Wood);
+            }
+            RideState::SkiffCruise { .. } => {
+                self.state.ride = RideState::Walking;
+                let y = world::get_terrain_height(-1.6, 31.5, self.state.bridge_lowered);
+                self.player.pos = Vec3::new(-1.6, y + self.player.eye_height, 31.5);
+                self.audio.play_footstep_surface(world::SurfaceKind::Wood);
+                self.state.show_toast("Moored the steam skiff back along the Arrival Pier.", 2.8);
+            }
+        }
+    }
+
+    fn snap_daguerreotype(&mut self) {
+        self.audio.unlock();
+        self.state.shutter_flash = 1.0;
+        self.audio.play_camera_shutter();
+        self.gamepad.trigger_rumble(120, 0.25, 0.35);
+        if self.state.gallery.len() >= 12 {
+            self.state.gallery.remove(0);
+        }
+        let region = world::get_region_name(self.player.pos.x, self.player.pos.z).to_string();
+        let heading = ((-self.player.yaw).rem_euclid(std::f32::consts::TAU)).to_degrees();
+        let heading_label = COMPASS_LABELS[(((heading + 22.5) / 45.0) as usize) % 8];
+        let plate_num = self.state.gallery.len() + 1;
+        let seed = ((self.state.puzzle_seed ^ (self.state.puzzle_seed >> 32)) as u32)
+            .wrapping_add((plate_num as u32).wrapping_mul(7919))
+            ^ (self.state.total_time.to_bits().rotate_left(7));
+        self.state.gallery.push(Daguerreotype {
+            title: format!("Plate {:02} — {}", plate_num, region),
+            region,
+            weather: self.state.weather.name(),
+            heading_label,
+            time_str: self.state.format_time(),
+            conduits: self.state.conduits_lit_count(),
+            seed,
+        });
+        self.state.show_toast("Daguerreotype plate exposed — saved to Journal → Gallery.", 3.2);
+    }
+
+    fn play_phono_track(&mut self, track: usize) {
+        self.state.phono_spin_timer = 5.5;
+        match track {
+            1 => {
+                self.audio.play_carol_clockwork_waltz();
+                self.state.show_toast("Now spinning: Clockwork Waltz.", 4.2);
+            }
+            2 => {
+                self.audio.play_carol_o_holy_night();
+                self.state.show_toast("Now spinning: O Holy Night.", 4.2);
+            }
+            3 => {
+                self.audio.play_carol_silent_night();
+                self.state.show_toast("Now spinning: Solstice Lullaby.", 4.2);
+            }
+            4 => {
+                self.audio.play_carol_sea_shanty();
+                self.state.show_toast("Now spinning: Keeper's Sea Shanty.", 4.2);
+            }
+            _ => {
+                if self.state.conservatory_solved {
+                    self.audio.play_carol_silent_night();
+                    self.state.show_toast(
+                        "The wax cylinder turns — Clara's winter hymn drifts across the plaza.",
+                        5.2,
+                    );
+                } else {
+                    self.state.pending_melody = Some(PendingMelody {
+                        timer: 0.0,
+                        next_step: 0,
+                        is_target_clue: true,
+                        notes: self.state.organ_target,
+                        step_interval: 0.62,
+                        test_on_finish: false,
+                    });
+                    self.state.melody_strip = Some((3.4, -1));
+                }
+            }
+        }
     }
 
     fn clear_touch_state(&mut self) {
@@ -544,23 +659,11 @@ impl App {
                 self.audio.play_organ(ORGAN_NOTES[next].1, 0.55);
             }
             InteractAction::PlayPhonograph => {
-                self.state.phono_spin_timer = 4.2;
-                if self.state.conservatory_solved {
-                    self.audio.play_carol_silent_night();
-                    self.state.show_toast(
-                        "The wax cylinder turns — Clara's winter hymn drifts across the plaza.",
-                        5.2,
-                    );
+                let track = self.state.phono_track;
+                if track > 0 && self.state.collected_cylinders[track - 1] {
+                    self.play_phono_track(track);
                 } else {
-                    self.state.pending_melody = Some(PendingMelody {
-                        timer: 0.0,
-                        next_step: 0,
-                        is_target_clue: true,
-                        notes: self.state.organ_target,
-                        step_interval: 0.62,
-                        test_on_finish: false,
-                    });
-                    self.state.melody_strip = Some((3.4, -1));
+                    self.play_phono_track(0);
                 }
             }
             InteractAction::TestOrganChord => {
@@ -692,6 +795,7 @@ impl App {
             InteractAction::SoundHarborWhistle => {
                 self.state.whistle_timer = 4.2;
                 self.audio.play_harbor_whistle();
+                self.gamepad.trigger_rumble(520, 0.38, 0.62);
                 self.state.show_toast(
                     "A deep brass chord rolls across the winter harbor — far above, the dirigible answers through the mist.",
                     5.2,
@@ -748,6 +852,7 @@ impl App {
                     self.state.fireworks_seed += 1.0;
                     self.state.camera_shake = 0.45;
                     self.audio.play_firework_burst();
+                    self.gamepad.trigger_rumble(360, 0.45, 0.72);
                     self.state.show_toast("Solstice fireworks bloom above the Clockwork Spire!", 4.4);
                 } else {
                     self.audio.play_ratchet();
@@ -760,11 +865,90 @@ impl App {
                     );
                 }
             }
+            InteractAction::CycleWeather => {
+                self.state.weather = self.state.weather.next();
+                self.audio.play_weather_chime();
+                self.state.show_toast(
+                    format!("Barometric vane shifts — {} settles across Aetherium.", self.state.weather.name()),
+                    4.2,
+                );
+            }
+            InteractAction::BoardCableway(side) => {
+                let (progress, dir) = if side == 0 { (0.04, 1.0) } else { (0.96, -1.0) };
+                self.state.ride = RideState::Cableway { progress, dir };
+                self.audio.play_lever();
+                self.state.show_toast("Aboard the Aerial Cableway — look around, press Esc / B to disembark.", 4.0);
+            }
+            InteractAction::BoardSteamSkiff => {
+                self.state.ride = RideState::SkiffCruise { progress: 0.0 };
+                self.audio.play_harbor_whistle();
+                self.gamepad.trigger_rumble(450, 0.35, 0.55);
+                self.state.show_toast("The harbor steam skiff casts off — press Esc / B to return to the pier.", 4.4);
+            }
+            InteractAction::PlayGrottoMusicBox => {
+                self.audio.play_grotto_nocturne();
+                self.state.show_toast("Crystal echoes answer the sunken brass music box beneath the tide.", 4.8);
+            }
+            InteractAction::ToggleYuleTrain => {
+                self.state.train_speed_mode = (self.state.train_speed_mode + 1) % 3;
+                self.audio.play_train_whistle();
+                let mode_name = match self.state.train_speed_mode {
+                    0 => "Idle (Parked)",
+                    1 => "Holiday Cruise",
+                    _ => "Solstice Express",
+                };
+                self.state.show_toast(format!("Clockwork Yule Train set to {mode_name}."), 3.6);
+            }
+            InteractAction::FirePneumaticTube => {
+                self.state.pneumatic_timer = 3.6;
+                self.audio.play_pneumatic_whoosh();
+                self.gamepad.trigger_rumble(260, 0.45, 0.65);
+                self.state.show_toast("A brass capsule shoots through the pneumatic conduit toward the Observatory!", 3.8);
+            }
+            InteractAction::ThrowSnowball => {
+                self.throw_snowball();
+            }
+            InteractAction::CycleOrganTimbre => {
+                self.state.organ_timbre = (self.state.organ_timbre + 1) % ORGAN_TIMBRES.len();
+                let name = ORGAN_TIMBRES[self.state.organ_timbre];
+                self.audio.play_freeplay_note(ORGAN_NOTES[3].1, 0.55, self.state.organ_timbre);
+                self.state.show_toast(format!("Acoustic stop shifted — {name} (keys 1–5 to play)."), 3.6);
+            }
+            InteractAction::CollectCylinder(idx) => {
+                if idx < 4 && !self.state.collected_cylinders[idx] {
+                    self.state.collected_cylinders[idx] = true;
+                    self.audio.play_relic_chime(idx);
+                    let found = self.state.cylinders_found_count();
+                    let title = CYLINDER_META[idx].0;
+                    self.state.show_toast(
+                        format!("Collected wax cylinder: {title} ({found}/4) — play it at the Plaza Phonograph!"),
+                        4.8,
+                    );
+                }
+            }
+            InteractAction::CyclePhonographTrack => {
+                let mut available = vec![0usize];
+                for i in 0..4 {
+                    if self.state.collected_cylinders[i] {
+                        available.push(i + 1);
+                    }
+                }
+                if available.len() == 1 {
+                    self.play_phono_track(0);
+                    self.state.show_toast("Find wax cylinders around the isle to unlock more melodies!", 3.6);
+                } else {
+                    let cur_pos = available.iter().position(|&t| t == self.state.phono_track).unwrap_or(0);
+                    let next_track = available[(cur_pos + 1) % available.len()];
+                    self.state.phono_track = next_track;
+                    self.play_phono_track(next_track);
+                }
+            }
             InteractAction::PullMasterIgnition => match self.state.try_lower_bridge() {
                 Ok(()) => {
                     self.state.camera_shake = 1.0;
                     self.audio.play_lever();
                     self.audio.play_bridge();
+                    self.gamepad.trigger_rumble(650, 0.55, 0.85);
                     self.state.show_toast("Iron chains groan across the northern chasm as the drawbridge descends.", 5.4);
                 }
                 Err(msg) => {
@@ -781,6 +965,7 @@ impl App {
                     self.state.awakened_timer = 0.0;
                     self.state.camera_shake = 1.25;
                     self.audio.play_carol_joy_to_the_world();
+                    self.gamepad.trigger_rumble(900, 0.65, 1.0);
                     self.state.show_toast("The Chrono-Vault blazes with dawn — the Aetherium Linking Engine opens the threshold!", 4.8);
                 }
             }
@@ -871,16 +1056,226 @@ impl App {
             self.suppress_click_interact_timer = (self.suppress_click_interact_timer - dt).max(0.0);
         }
         self.sync_wasm_pointer_lock();
+        let gp = self.gamepad.poll();
+        self.state.gamepad_connected = gp.connected;
+        if gp.just_connected {
+            self.state.show_toast(
+                "Controller connected — A Interact · X Lantern · Y/Start Journal · LT Zoom.",
+                4.6,
+            );
+        }
+        let mut gp_continue = false;
+        let mut gp_start = false;
+        if !self.state.started {
+            self.player.gamepad_move = (0.0, 0.0);
+            self.player.gamepad_sprint = false;
+            if gp.interact {
+                if self.state.has_saved_game {
+                    gp_continue = true;
+                } else {
+                    gp_start = true;
+                }
+            }
+        } else if matches!(self.state.modal, ActiveModal::None) {
+            self.player.gamepad_move = (gp.move_x, gp.move_y);
+            self.player.gamepad_sprint = gp.sprint;
+            if gp.look_x != 0.0 || gp.look_y != 0.0 {
+                let look_speed = 2.35 * self.state.settings.look_sens;
+                let inv = if self.state.settings.invert_y { -1.0 } else { 1.0 };
+                self.player.yaw -= gp.look_x * look_speed * dt;
+                self.player.pitch = (self.player.pitch + gp.look_y * look_speed * dt * inv).clamp(-1.25, 1.25);
+            }
+            if gp.interact {
+                if self.state.photo_mode {
+                    self.snap_daguerreotype();
+                } else if let Some(idx) = self.player.hovered_idx {
+                    let act = self.scene.interactables[idx].action;
+                    self.handle_action(act);
+                }
+            }
+            if gp.rb_pressed && !self.state.photo_mode {
+                self.throw_snowball();
+            }
+            if gp.back {
+                if self.state.photo_mode {
+                    self.state.photo_mode = false;
+                } else if !matches!(self.state.ride, RideState::Walking) {
+                    self.disembark_ride();
+                }
+            }
+            if gp.lantern {
+                if self.state.photo_mode {
+                    self.snap_daguerreotype();
+                } else {
+                    self.audio.unlock();
+                    self.state.lantern_on = !self.state.lantern_on;
+                    self.audio.play_lantern_toggle(self.state.lantern_on);
+                    self.state.show_toast(
+                        if self.state.lantern_on {
+                            "Brass storm lantern lit."
+                        } else {
+                            "Brass storm lantern shuttered."
+                        },
+                        2.2,
+                    );
+                    save_state_to_storage(&self.state);
+                }
+            }
+            if gp.journal {
+                self.state.modal = ActiveModal::Journal { tab: JournalTab::Map };
+                self.sync_modal_transition(false);
+            } else if gp.help {
+                self.state.modal = ActiveModal::Help;
+                self.sync_modal_transition(false);
+            }
+            if gp.photo {
+                self.state.photo_mode = !self.state.photo_mode;
+                if self.state.photo_mode {
+                    self.state.show_toast("Scenic Photo Mode — Space / A to snap · B, P, or Esc to exit.", 2.4);
+                }
+            }
+            if gp.mute {
+                self.state.muted = !self.state.muted;
+                self.audio.set_muted(self.state.muted);
+            }
+        } else {
+            self.player.gamepad_move = (0.0, 0.0);
+            self.player.gamepad_sprint = false;
+            if gp.back {
+                self.state.modal = ActiveModal::None;
+                self.sync_modal_transition(false);
+            } else if gp.journal && matches!(self.state.modal, ActiveModal::Journal { .. }) {
+                self.state.modal = ActiveModal::None;
+                self.sync_modal_transition(false);
+            } else if gp.help && matches!(self.state.modal, ActiveModal::Help) {
+                self.state.modal = ActiveModal::None;
+                self.sync_modal_transition(false);
+            } else if gp.tab_prev || gp.tab_next {
+                if let ActiveModal::Journal { tab } = self.state.modal {
+                    let mut tabs = vec![
+                        JournalTab::Map,
+                        JournalTab::Page(0),
+                        JournalTab::Page(1),
+                        JournalTab::Page(2),
+                        JournalTab::Page(3),
+                        JournalTab::Page(4),
+                    ];
+                    if self.state.collected_pages[5] {
+                        tabs.push(JournalTab::Page(5));
+                    }
+                    if self.state.collected_pages[6] {
+                        tabs.push(JournalTab::Page(6));
+                    }
+                    if self.state.collected_pages[7] {
+                        tabs.push(JournalTab::Page(7));
+                    }
+                    tabs.push(JournalTab::Gallery);
+                    let pos = tabs.iter().position(|&t| t == tab).unwrap_or(0);
+                    let next_pos = if gp.tab_next {
+                        (pos + 1) % tabs.len()
+                    } else {
+                        (pos + tabs.len() - 1) % tabs.len()
+                    };
+                    self.state.modal = ActiveModal::Journal { tab: tabs[next_pos] };
+                }
+            }
+        }
+
         let can_control = self.state.started && matches!(self.state.modal, ActiveModal::None);
         if self.player.mouse_locked && !can_control {
             self.set_mouse_look(false);
         }
-        if self.player.update_movement(dt, self.state.bridge_lowered, &self.scene.obstacles, &self.scene.walls, can_control) {
-            let surf = world::get_surface_kind(self.player.pos.x, self.player.pos.z, self.state.bridge_lowered);
-            self.audio.play_footstep_surface(surf);
+        // Advance active scenic rides or normal player locomotion
+        match self.state.ride {
+            RideState::Walking => {
+                if self.player.update_movement(dt, self.state.bridge_lowered, &self.scene.obstacles, &self.scene.walls, can_control) {
+                    let surf = world::get_surface_kind(self.player.pos.x, self.player.pos.z, self.state.bridge_lowered);
+                    self.audio.play_footstep_surface(surf);
+                }
+            }
+            RideState::Cableway { progress, dir } => {
+                let next_p = progress + dir * dt * 0.085;
+                if next_p >= 1.0 || next_p <= 0.0 {
+                    self.state.ride = RideState::Cableway { progress: next_p.clamp(0.0, 1.0), dir };
+                    self.disembark_ride();
+                } else {
+                    self.state.ride = RideState::Cableway { progress: next_p, dir };
+                    self.player.pos = scene::cableway_gondola_pos(next_p) + Vec3::Y * 1.45;
+                }
+            }
+            RideState::SkiffCruise { progress } => {
+                let next_p = progress + dt / 42.0;
+                if next_p >= 1.0 {
+                    self.disembark_ride();
+                } else {
+                    self.state.ride = RideState::SkiffCruise { progress: next_p };
+                    let (skiff_pos, _) = scene::skiff_cruise_pose(next_p, t);
+                    self.player.pos = skiff_pos + Vec3::Y * 1.75;
+                }
+            }
         }
+
+        // Step flying snowballs and fun target interactions
+        let mut keep_snowballs = Vec::with_capacity(self.state.snowballs.len());
+        let mut hit_snowman = false;
+        let mut hit_bell = false;
+        let mut hit_owl = false;
+        let mut splash_at: Option<Vec3> = None;
+        for mut sb in std::mem::take(&mut self.state.snowballs) {
+            sb.age += dt;
+            sb.vel.y -= 14.5 * dt;
+            sb.pos += sb.vel * dt;
+            if (sb.pos.x - 5.2).hypot(sb.pos.z - 20.6) < 1.4 && (sb.pos.y - 2.6).abs() < 1.8 {
+                hit_snowman = true;
+                continue;
+            }
+            if sb.pos.distance(Vec3::new(16.8, 4.1, 29.2)) < 1.3 {
+                hit_bell = true;
+                continue;
+            }
+            if sb.pos.distance(Vec3::new(-4.2, 5.5, 10.6)) < 0.95 {
+                hit_owl = true;
+                continue;
+            }
+            if sb.pos.y <= 0.15 {
+                splash_at = Some(Vec3::new(sb.pos.x, 0.2, sb.pos.z));
+                continue;
+            }
+            let ground = world::get_terrain_height(sb.pos.x, sb.pos.z, self.state.bridge_lowered);
+            if sb.pos.y > ground && sb.age <= 4.5 {
+                keep_snowballs.push(sb);
+            }
+        }
+        self.state.snowballs = keep_snowballs;
+        if hit_snowman {
+            self.state.snowman_tip_timer = 1.6;
+            self.audio.play_sleigh_bells();
+            self.state.show_toast("Direct hit! The Clockwork Snowman tips his brass hat with a jingle.", 3.0);
+        }
+        if hit_bell {
+            self.state.bell_swing_timer = 3.2;
+            self.audio.play_lighthouse_bell();
+            self.state.show_toast("Clang! Your snowball tolls the bronze Harbor Bell.", 3.2);
+        }
+        if hit_owl {
+            self.state.owl_react_timer = 1.9;
+            self.audio.play_owl_hoot();
+            self.state.show_toast("A startled hoot! The Clockwork Owl ruffles its copper wings.", 3.0);
+        }
+        if let Some(sp) = splash_at {
+            self.state.splash_pos = Some((sp, 1.0));
+            self.audio.play_snowball_splash();
+        }
+
         if self.state.started {
-            self.audio.update_ambient(self.player.pos, self.state.conduits_lit_count(), self.state.awakened);
+            self.audio.update_ambient(
+                self.player.pos,
+                self.state.conduits_lit_count(),
+                self.state.awakened,
+                self.state.weather == state::WeatherMode::Blizzard,
+                dt,
+                &self.state.settings,
+            );
         }
         self.scene.step_animations(dt, &mut self.state);
         self.player.shake_offset = if self.state.camera_shake > 0.001 {
@@ -924,7 +1319,7 @@ impl App {
         self.last_logical_size = (logical_w, logical_h);
 
         let aspect = (gpu.config.width as f32 / gpu.config.height.max(1) as f32).max(0.1);
-        let zoom_target = if self.player.zoom_held && can_control { 1.0 } else { 0.0 };
+        let zoom_target = if (self.player.zoom_held || gp.zoom) && can_control { 1.0 } else { 0.0 };
         self.state.zoom_blend += (zoom_target - self.state.zoom_blend) * (dt * 10.0).min(1.0);
         let base_fov = if aspect < 1.0 {
             (62.0 / aspect.sqrt()).min(88.0)
@@ -1070,8 +1465,8 @@ impl App {
 
         // Handle UI actions
         let modal_closed_by_click = ui_actions.modal_closed_by_click;
-        let continue_clicked = ui_actions.continue_clicked;
-        let start_clicked = ui_actions.start_clicked;
+        let continue_clicked = ui_actions.continue_clicked || gp_continue;
+        let start_clicked = ui_actions.start_clicked || gp_start;
         let restart_clicked = ui_actions.restart_clicked;
         let interact_clicked = ui_actions.interact_clicked;
         if continue_clicked {
@@ -1079,9 +1474,11 @@ impl App {
                 let backend = self.state.backend_name.clone();
                 let adapter = self.state.adapter_name.clone();
                 let muted = self.state.muted;
+                let gp_conn = self.state.gamepad_connected;
                 self.state = loaded;
                 self.state.started = true;
                 self.state.has_saved_game = true;
+                self.state.gamepad_connected = gp_conn;
                 self.state.backend_name = backend;
                 self.state.adapter_name = adapter;
                 self.state.muted = muted;
@@ -1099,9 +1496,11 @@ impl App {
             let backend = self.state.backend_name.clone();
             let adapter = self.state.adapter_name.clone();
             let muted = self.state.muted;
+            let gp_conn = self.state.gamepad_connected;
             self.state = GameState::default();
             self.state.started = true;
             self.state.elapsed_sec = 0.0;
+            self.state.gamepad_connected = gp_conn;
             self.state.backend_name = backend;
             self.state.adapter_name = adapter;
             self.state.muted = muted;
@@ -1141,6 +1540,9 @@ impl App {
                 },
                 2.2,
             );
+            save_state_to_storage(&self.state);
+        }
+        if ui_actions.settings_changed {
             save_state_to_storage(&self.state);
         }
         sync_modal_transition_inner(
@@ -1343,9 +1745,10 @@ impl ApplicationHandler<AppEvent> for App {
                 && matches!(self.state.modal, ActiveModal::None)
             {
                 if dx.abs() < 400.0 && dy.abs() < 400.0 {
-                    const SENS: f32 = 0.0024;
-                    self.player.yaw -= (dx as f32) * SENS;
-                    self.player.pitch = (self.player.pitch - (dy as f32) * SENS).clamp(-1.25, 1.25);
+                    let sens = 0.0024 * self.state.settings.look_sens;
+                    let inv = if self.state.settings.invert_y { -1.0 } else { 1.0 };
+                    self.player.yaw -= (dx as f32) * sens;
+                    self.player.pitch = (self.player.pitch - (dy as f32) * sens * inv).clamp(-1.25, 1.25);
                 }
             }
         }
@@ -1402,10 +1805,45 @@ impl ApplicationHandler<AppEvent> for App {
                         if self.state.started {
                             match code {
                                 KeyCode::KeyE if matches!(self.state.modal, ActiveModal::None) => {
-                                    if let Some(idx) = self.player.hovered_idx {
+                                    if !matches!(self.state.ride, RideState::Walking) {
+                                        self.disembark_ride();
+                                    } else if let Some(idx) = self.player.hovered_idx {
                                         let act = self.scene.interactables[idx].action;
                                         self.handle_action(act);
                                     }
+                                }
+                                KeyCode::KeyG if !ke.repeat && matches!(self.state.modal, ActiveModal::None) => {
+                                    self.throw_snowball();
+                                }
+                                KeyCode::Space if !ke.repeat && self.state.photo_mode && matches!(self.state.modal, ActiveModal::None) => {
+                                    self.snap_daguerreotype();
+                                }
+                                KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4 | KeyCode::Digit5
+                                    if !ke.repeat && matches!(self.state.modal, ActiveModal::None) =>
+                                {
+                                    let d_org = (self.player.pos.x - 32.0).hypot(self.player.pos.z - 4.0);
+                                    if d_org < 14.0 || self.state.conservatory_solved {
+                                        let note_i = match code {
+                                            KeyCode::Digit1 => 0,
+                                            KeyCode::Digit2 => 1,
+                                            KeyCode::Digit3 => 2,
+                                            KeyCode::Digit4 => 3,
+                                            _ => 4,
+                                        };
+                                        self.audio.unlock();
+                                        self.audio.play_freeplay_note(ORGAN_NOTES[note_i].1, 0.72, self.state.organ_timbre);
+                                        if note_i < 4 {
+                                            self.state.organ_pulse[note_i] = 1.0;
+                                        }
+                                    }
+                                }
+                                KeyCode::KeyO if !ke.repeat => {
+                                    self.state.modal = if matches!(self.state.modal, ActiveModal::Settings) {
+                                        ActiveModal::None
+                                    } else {
+                                        ActiveModal::Settings
+                                    };
+                                    self.sync_modal_transition(false);
                                 }
                                 KeyCode::KeyJ if !ke.repeat => {
                                     self.state.modal = if matches!(self.state.modal, ActiveModal::Journal { .. }) {
@@ -1447,7 +1885,7 @@ impl ApplicationHandler<AppEvent> for App {
                                 KeyCode::KeyP if !ke.repeat => {
                                     self.state.photo_mode = !self.state.photo_mode;
                                     if self.state.photo_mode {
-                                        self.state.show_toast("Scenic Photo Mode — press P or Esc to restore HUD.", 1.9);
+                                        self.state.show_toast("Scenic Photo Mode — Space to snap · P or Esc to exit.", 2.4);
                                     }
                                 }
                                 KeyCode::Escape if !ke.repeat => {
@@ -1456,6 +1894,8 @@ impl ApplicationHandler<AppEvent> for App {
                                         self.sync_modal_transition(false);
                                     } else if self.state.photo_mode {
                                         self.state.photo_mode = false;
+                                    } else if !matches!(self.state.ride, RideState::Walking) {
+                                        self.disembark_ride();
                                     } else if self.player.zoom_held {
                                         self.player.zoom_held = false;
                                     } else if self.player.mouse_locked {
@@ -1487,8 +1927,10 @@ impl ApplicationHandler<AppEvent> for App {
                             if dx.hypot(dy) > 3.0 {
                                 self.player.drag_moved = true;
                             }
-                            self.player.yaw -= dx * 0.0045;
-                            self.player.pitch = (self.player.pitch - dy * 0.0045).clamp(-1.2, 1.2);
+                            let sens = 0.0045 * self.state.settings.look_sens;
+                            let inv = if self.state.settings.invert_y { -1.0 } else { 1.0 };
+                            self.player.yaw -= dx * sens;
+                            self.player.pitch = (self.player.pitch - dy * sens * inv).clamp(-1.2, 1.2);
                         }
                         self.player.last_mouse = Some((lx, ly));
                     }
@@ -1560,8 +2002,10 @@ impl ApplicationHandler<AppEvent> for App {
                             if (lx - self.look_touch_start.0).hypot(ly - self.look_touch_start.1) > 12.0 {
                                 self.look_touch_moved = true;
                             }
-                            self.player.yaw -= dx * 0.0052;
-                            self.player.pitch = (self.player.pitch - dy * 0.0052).clamp(-1.25, 1.25);
+                            let sens = 0.0052 * self.state.settings.look_sens;
+                            let inv = if self.state.settings.invert_y { -1.0 } else { 1.0 };
+                            self.player.yaw -= dx * sens;
+                            self.player.pitch = (self.player.pitch - dy * sens * inv).clamp(-1.25, 1.25);
                             self.look_touch_last = (lx, ly);
                         }
                     }

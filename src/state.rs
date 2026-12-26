@@ -1,7 +1,115 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeatherMode {
+    Twilight = 0,
+    Blizzard = 1,
+    AuroraSurge = 2,
+    GoldenMist = 3,
+}
+
+impl WeatherMode {
+    pub const ALL: [WeatherMode; 4] = [
+        Self::Twilight,
+        Self::Blizzard,
+        Self::AuroraSurge,
+        Self::GoldenMist,
+    ];
+
+    pub fn from_idx(i: usize) -> Self {
+        Self::ALL[i % 4]
+    }
+
+    pub fn next(self) -> Self {
+        Self::from_idx((self as usize) + 1)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Twilight => "Starlit Twilight",
+            Self::Blizzard => "Winter Blizzard",
+            Self::AuroraSurge => "Aurora Surge",
+            Self::GoldenMist => "Golden Sunrise Mist",
+        }
+    }
+
+    pub fn snow_intensity(self) -> f32 {
+        match self {
+            Self::Twilight => 1.0,
+            Self::Blizzard => 2.15,
+            Self::AuroraSurge => 0.72,
+            Self::GoldenMist => 0.55,
+        }
+    }
+
+    pub fn wave_chop(self) -> f32 {
+        match self {
+            Self::Twilight => 1.0,
+            Self::Blizzard => 1.55,
+            Self::AuroraSurge => 0.85,
+            Self::GoldenMist => 0.70,
+        }
+    }
+
+    pub fn fog_density(self) -> f32 {
+        match self {
+            Self::Twilight => 0.0076,
+            Self::Blizzard => 0.0132,
+            Self::AuroraSurge => 0.0068,
+            Self::GoldenMist => 0.0108,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RideState {
+    Walking,
+    Cableway { progress: f32, dir: f32 },
+    SkiffCruise { progress: f32 },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Snowball {
+    pub pos: glam::Vec3,
+    pub vel: glam::Vec3,
+    pub age: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Daguerreotype {
+    pub title: String,
+    pub region: String,
+    pub weather: &'static str,
+    pub heading_label: &'static str,
+    pub time_str: String,
+    pub conduits: usize,
+    pub seed: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct UserSettings {
+    pub look_sens: f32,
+    pub invert_y: bool,
+    pub master_vol: f32,
+    pub music_vol: f32,
+    pub ambient_vol: f32,
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        Self {
+            look_sens: 1.0,
+            invert_y: false,
+            master_vol: 0.85,
+            music_vol: 0.70,
+            ambient_vol: 0.80,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalTab {
     Map,
     Page(usize),
+    Gallery,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +119,7 @@ pub enum ActiveModal {
     Spyglass,
     Telegraph,
     Help,
+    Settings,
     Victory,
 }
 
@@ -40,9 +149,28 @@ pub enum InteractAction {
     RingLighthouseBell,
     CollectRelic(usize),
     LaunchSolsticeFireworks,
+    CycleWeather,
+    BoardCableway(usize),
+    BoardSteamSkiff,
+    PlayGrottoMusicBox,
+    ToggleYuleTrain,
+    FirePneumaticTube,
+    ThrowSnowball,
+    CycleOrganTimbre,
+    CollectCylinder(usize),
+    CyclePhonographTrack,
     PullMasterIgnition,
     ActivateLinkingEngine,
 }
+
+pub const CYLINDER_META: [(&str, &str, [f32; 2]); 4] = [
+    ("Clockwork Waltz", "Arrival Pier", [-2.1, 34.4]),
+    ("O Holy Night", "Boiler Foundry", [-29.2, 7.2]),
+    ("Solstice Lullaby", "Artificer's Lookout", [19.8, -23.8]),
+    ("Keeper's Sea Shanty", "Harbor Lighthouse", [15.8, 30.8]),
+];
+
+pub const ORGAN_TIMBRES: [&str; 3] = ["Pipe Organ", "Music Box", "Tubular Bells"];
 
 pub const LIGHTHOUSE_TINTS: [(&str, [f32; 3]); 4] = [
     ("Golden Amber", [1.0, 0.80, 0.40]),
@@ -131,7 +259,7 @@ pub struct JournalPageMeta {
     pub location: &'static str,
 }
 
-pub const JOURNAL_PAGES: [JournalPageMeta; 7] = [
+pub const JOURNAL_PAGES: [JournalPageMeta; 8] = [
     JournalPageMeta {
         numeral: "I",
         title: "A Letter to the Latecomer",
@@ -166,6 +294,11 @@ pub const JOURNAL_PAGES: [JournalPageMeta; 7] = [
         numeral: "VII",
         title: "Keeper's Log of the Fresnel Tower",
         location: "Harbor Lighthouse — East Islet",
+    },
+    JournalPageMeta {
+        numeral: "VIII",
+        title: "The Submerged Singing Vault",
+        location: "Tidepool Sea-Cave Grotto — SE Shore",
     },
 ];
 
@@ -429,6 +562,20 @@ pub struct GameState {
     pub zoom_blend: f32,
     pub photo_mode: bool,
     pub has_saved_game: bool,
+    pub gamepad_connected: bool,
+    pub weather: WeatherMode,
+    pub ride: RideState,
+    pub collected_cylinders: [bool; 4],
+    pub phono_track: usize,
+    pub organ_timbre: usize,
+    pub train_speed_mode: usize,
+    pub train_angle: f32,
+    pub pneumatic_timer: f32,
+    pub snowballs: Vec<Snowball>,
+    pub splash_pos: Option<(glam::Vec3, f32)>,
+    pub shutter_flash: f32,
+    pub gallery: Vec<Daguerreotype>,
+    pub settings: UserSettings,
     pub foundry_solved: bool,
     pub conservatory_solved: bool,
     pub observatory_solved: bool,
@@ -439,7 +586,7 @@ pub struct GameState {
     pub awakened: bool,
     pub awakened_timer: f32,
     pub victory_shown: bool,
-    pub collected_pages: [bool; 7],
+    pub collected_pages: [bool; 8],
     pub foundry_valves: [bool; 4],
     pub organ_stops: [usize; 4],
     pub organ_pulse: [f32; 4],
@@ -517,6 +664,20 @@ impl GameState {
             zoom_blend: 0.0,
             photo_mode: false,
             has_saved_game: false,
+            gamepad_connected: false,
+            weather: WeatherMode::Twilight,
+            ride: RideState::Walking,
+            collected_cylinders: [false; 4],
+            phono_track: 0,
+            organ_timbre: 0,
+            train_speed_mode: 1,
+            train_angle: 0.0,
+            pneumatic_timer: 0.0,
+            snowballs: Vec::new(),
+            splash_pos: None,
+            shutter_flash: 0.0,
+            gallery: Vec::new(),
+            settings: UserSettings::default(),
             foundry_solved: false,
             conservatory_solved: false,
             observatory_solved: false,
@@ -527,7 +688,7 @@ impl GameState {
             awakened: false,
             awakened_timer: 0.0,
             victory_shown: false,
-            collected_pages: [false; 7],
+            collected_pages: [false; 8],
             foundry_valves: [false; 4],
             organ_stops,
             organ_pulse: [0.0; 4],
@@ -613,6 +774,12 @@ impl GameState {
                 "Before Aldous locked the northern glass, he swapped the prism wheel beneath this tower so colored beams could cut through the solstice aurora — amber, emerald, sapphire, and crimson at the turn of a dial.".into(),
                 "And late one frostbitten night, I watched him hide five gilded clockwork relics across the five outer corners of the isle: here by the surf, deep in the foundry shadow, beneath the glass dome, behind the stargazer's wall, and overlooking the lookout rail. Bring them home to the Brass Sky Mortar if you ever wish to see the winter sky bloom.".into(),
                 "— Harbor Keeper's Ledger".into(),
+            ],
+            7 => vec![
+                "At low tide, descend the wet basalt steps southeast of the Fresnel tower and listen closely.".into(),
+                "Beneath the sea-spray sleeps a hollowed cavern where turquoise crystals drink the reflected aurora and salt water echoes inside old copper sounding pipes. Aldous built a sunken brass music box here so the tide itself would never forget a lullaby.".into(),
+                "Four wax cylinders still linger across the piers and pavilions — bring them to the Plaza Phonograph whenever you wish to wake a new winter melody.".into(),
+                "— Found Sealed Inside a Brass Tide-Case".into(),
             ],
             _ => Vec::new(),
         }
@@ -717,6 +884,10 @@ impl GameState {
         self.collected_relics.iter().filter(|&&b| b).count()
     }
 
+    pub fn cylinders_found_count(&self) -> usize {
+        self.collected_cylinders.iter().filter(|&&b| b).count()
+    }
+
     pub fn to_save_string(&self) -> String {
         let bool_mask = |slice: &[bool]| -> u32 {
             slice.iter().enumerate().fold(0u32, |acc, (i, &b)| acc | ((b as u32) << i))
@@ -737,11 +908,12 @@ impl GameState {
             vals.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
         };
         format!(
-            "v=1\nseed={}\nsolved={}\npages={}\nrelics={}\nvalves={}\norgan={}\nastro={}\nchrono={},{},{}\nvault={}\nyule={}\nyule_pat={}\nlh_tint={}\nelapsed={:.2}\n",
+            "v=1\nseed={}\nsolved={}\npages={}\nrelics={}\ncylinders={}\nvalves={}\norgan={}\nastro={}\nchrono={},{},{}\nvault={}\nyule={}\nyule_pat={}\nlh_tint={}\nweather={}\ntimbre={}\ntrain={}\nsens={:.3}\ninvy={}\nmvol={:.3}\nmusvol={:.3}\nambvol={:.3}\nelapsed={:.2}\n",
             self.puzzle_seed,
             solved,
             bool_mask(&self.collected_pages),
             bool_mask(&self.collected_relics),
+            bool_mask(&self.collected_cylinders),
             bool_mask(&self.foundry_valves),
             csv(&self.organ_stops),
             csv(&self.astrolabe_steps),
@@ -752,6 +924,14 @@ impl GameState {
             csv(&self.yule_dials),
             self.yule_pattern,
             self.lighthouse_tint,
+            self.weather as usize,
+            self.organ_timbre,
+            self.train_speed_mode,
+            self.settings.look_sens,
+            u8::from(self.settings.invert_y),
+            self.settings.master_vol,
+            self.settings.music_vol,
+            self.settings.ambient_vol,
             self.elapsed_sec.max(0.0),
         )
     }
@@ -846,6 +1026,51 @@ impl GameState {
                 "lh_tint" => {
                     if let Ok(n) = v.parse::<usize>() {
                         st.lighthouse_tint = n % LIGHTHOUSE_TINTS.len();
+                    }
+                }
+                "cylinders" => {
+                    if let Ok(m) = v.parse::<u32>() {
+                        for i in 0..4 {
+                            st.collected_cylinders[i] = (m & (1 << i)) != 0;
+                        }
+                    }
+                }
+                "weather" => {
+                    if let Ok(n) = v.parse::<usize>() {
+                        st.weather = WeatherMode::from_idx(n);
+                    }
+                }
+                "timbre" => {
+                    if let Ok(n) = v.parse::<usize>() {
+                        st.organ_timbre = n % ORGAN_TIMBRES.len();
+                    }
+                }
+                "train" => {
+                    if let Ok(n) = v.parse::<usize>() {
+                        st.train_speed_mode = n % 3;
+                    }
+                }
+                "sens" => {
+                    if let Ok(x) = v.parse::<f32>() {
+                        st.settings.look_sens = x.clamp(0.35, 2.5);
+                    }
+                }
+                "invy" => {
+                    st.settings.invert_y = v == "1" || v == "true";
+                }
+                "mvol" => {
+                    if let Ok(x) = v.parse::<f32>() {
+                        st.settings.master_vol = x.clamp(0.0, 1.0);
+                    }
+                }
+                "musvol" => {
+                    if let Ok(x) = v.parse::<f32>() {
+                        st.settings.music_vol = x.clamp(0.0, 1.0);
+                    }
+                }
+                "ambvol" => {
+                    if let Ok(x) = v.parse::<f32>() {
+                        st.settings.ambient_vol = x.clamp(0.0, 1.0);
                     }
                 }
                 "elapsed" => {

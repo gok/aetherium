@@ -53,7 +53,8 @@ fn vs_main(in: VsIn) -> VsOut {
     let p0 = in.pos.xz;
     let shore_damp = smoothstep(0.0, 1.35, in.uv.x);
     let far_fade = 1.0 - smoothstep(115.0, 185.0, in.uv.y);
-    let amp_env = shore_damp * far_fade;
+    let chop = max(frame.ground_color.w, 0.35);
+    let amp_env = shore_damp * far_fade * chop;
 
     // 6 non-orthogonal directional trochoidal Gerstner coastal swells
     let waves = array<GerstnerWave, 6>(
@@ -187,7 +188,7 @@ fn compute_water_shadow(world_pos: vec3<f32>) -> f32 {
 }
 
 // Analytical mirror reflection matching our actual sky dome (sunset, twilight clouds, aurora, corona)
-fn sample_sky_mirror(dir_in: vec3<f32>, t: f32, dawn: f32) -> vec3<f32> {
+fn sample_sky_mirror(dir_in: vec3<f32>, t: f32, dawn: f32, dist: f32) -> vec3<f32> {
     let dir = normalize(vec3<f32>(dir_in.x, max(dir_in.y, 0.015), dir_in.z));
     let h = clamp(dir.y, 0.0, 1.0);
     let top = mix(vec3<f32>(0.025, 0.06, 0.16), vec3<f32>(0.16, 0.38, 0.72), dawn);
@@ -201,10 +202,10 @@ fn sample_sky_mirror(dir_in: vec3<f32>, t: f32, dawn: f32) -> vec3<f32> {
     let sun_amt = max(dot(dir, sun_dir), 0.0);
     col += mix(vec3<f32>(1.15, 0.58, 0.26), vec3<f32>(1.25, 0.88, 0.46), dawn) * pow(sun_amt, 7.0) * 0.52;
 
-    // Reactive northern Aether Aurora mirror shimmer matching sky.wgsl Solstice patterns
+    // Reactive northern Aether Aurora mirror shimmer matching sky.wgsl Solstice patterns (LOD-skipped far away)
     let aurora_boost = clamp(frame.fog_color.w, 0.0, 1.0);
     let yule_mode = frame.sky_color.w;
-    if (h > 0.12 && dawn < 0.98) {
+    if (h > 0.12 && dawn < 0.98 && (dist < 95.0 || aurora_boost >= 0.05 || yule_mode > 0.5)) {
         let north_w = smoothstep(-0.15, 0.82, -dir.z);
         let au_x = dir.x / (h + 0.35);
         let au = smoothstep(0.45, 0.82, fbm2(vec2<f32>(au_x * 1.45 + t * 0.032, h * 2.2 - t * 0.018)));
@@ -228,11 +229,18 @@ fn sample_sky_mirror(dir_in: vec3<f32>, t: f32, dawn: f32) -> vec3<f32> {
         col += au_col * au * smoothstep(0.12, 0.40, h) * north_w * (0.18 + 0.18 * aurora_boost) * (1.0 - dawn * 0.82);
     }
 
-    // 3-octave drifting sunset/twilight clouds mirrored in water
+    // Distance-scaled drifting sunset/twilight clouds mirrored in water
     if (h > 0.03) {
         let cuv = dir.xz / (h + 0.19) * 1.42 + vec2<f32>(t * 0.012, t * 0.004);
-        let d1 = fbm3(cuv);
-        let d2 = fbm2(cuv + sun_dir.xz * 0.16);
+        var d1 = 0.0;
+        var d2 = 0.0;
+        if (dist > 70.0) {
+            d1 = fbm2(cuv);
+            d2 = d1 * 0.88;
+        } else {
+            d1 = fbm3(cuv);
+            d2 = fbm2(cuv + sun_dir.xz * 0.16);
+        }
         let cloud_mask = smoothstep(0.46, 0.78, d1) * smoothstep(0.03, 0.18, h);
         let light_edge = clamp((d1 - d2) * 4.6 + 0.48, 0.0, 1.0);
         let cloud_dark = mix(vec3<f32>(0.09, 0.11, 0.22), vec3<f32>(0.36, 0.30, 0.40), dawn);
@@ -286,8 +294,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let micro_n = vec3<f32>(-lg.x * micro_str, 0.0, -lg.y * micro_str);
     let n = normalize(vec3<f32>(in.wave_n.x * 1.35, in.wave_n.y, in.wave_n.z * 1.35) + micro_n);
 
-    // Real directional sun soft PCF shadow across the ocean, pier, skiff & cliffs
-    let shadow = compute_water_shadow(in.world_pos);
+    // Real directional sun soft PCF shadow across the ocean (skipped outside shadow frustum)
+    var shadow = 1.0;
+    if (dist <= 82.0) {
+        shadow = compute_water_shadow(in.world_pos);
+    }
 
     // Physically based Beer-Lambert optical water depth absorption
     let transmittance = exp(-water_depth * vec3<f32>(0.42, 0.14, 0.08));
@@ -314,7 +325,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ndotv = max(dot(n, v), 0.001);
     let fresnel = 0.02 + 0.98 * pow(clamp(1.0 - ndotv, 0.0, 1.0), 5.0);
     let refl_dir = reflect(-v, n);
-    let sky_ref = sample_sky_mirror(refl_dir, t, dawn) * mix(0.76, 1.0, shadow);
+    let sky_ref = sample_sky_mirror(refl_dir, t, dawn, dist) * mix(0.76, 1.0, shadow);
     var col = mix(water_body, sky_ref, clamp(fresnel * 0.92 + 0.04, 0.0, 0.94));
 
     // Cook-Torrance GGX sun glitter path (distance-broadened roughness prevents far sparkle aliasing)
@@ -345,8 +356,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let ld = to_l / max(d, 0.001);
             let ph = normalize(ld + v);
             let ps = pow(max(dot(n, ph), 0.0), mix(96.0, 32.0, rough * 3.0));
-            let n_stretch = normalize(vec3<f32>(n.x * 1.6, n.y, n.z * 1.6));
-            let pillar = pow(max(dot(n_stretch, ph), 0.0), 18.0) * 0.35;
+            var pillar = 0.0;
+            if (dist < 75.0) {
+                let n_stretch = normalize(vec3<f32>(n.x * 1.6, n.y, n.z * 1.6));
+                pillar = pow(max(dot(n_stretch, ph), 0.0), 18.0) * 0.35;
+            }
             let att = pow(clamp(1.0 - d / lrange, 0.0, 1.0), 1.65) * lint;
             col += frame.pl_col_int[i].rgb * (ps + pillar) * att * 1.15;
         }
