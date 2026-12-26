@@ -28,22 +28,30 @@ export PATH="/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:$PATH"
 
 | Purpose | Command | Notes |
 | --- | --- | --- |
-| Unit tests | `cargo test --lib` | Baseline: **14 passed, 0 failed** (0 compiler warnings) |
+| Unit tests | `cargo test --lib` | Baseline: **16 passed, 0 failed** (0 compiler warnings) |
 | Native release build | `cargo build --release` | Sync manually with `cp target/release/aetherium Aetherium.app/Contents/MacOS/aetherium` |
 | Build & launch Metal app | `./run_metal.sh` | Rebuilds release binary, copies into `Aetherium.app`, and runs |
-| Metal smoke test (validation) | `MTL_DEBUG_LAYER=1 METAL_DEVICE_WRAPPER_TYPE=1 ./target/release/aetherium --smoke-test` | Verifies 0 Metal API validation errors, draw count, and non-blank varied pixels |
-| Headless GPU benchmark | `./target/release/aetherium --bench` | Reports `ms/frame`, `FPS`, and per-pass draw counts at `1920x1080` and `2560x1520` |
+| Realm reachability validator | `./target/release/aetherium --validate-realms` | BFS flood-fill checks every enabled interactable is reachable from spawn across all `RealmId::ALL` |
+| Metal smoke test (validation) | `MTL_DEBUG_LAYER=1 METAL_DEVICE_WRAPPER_TYPE=1 ./target/release/aetherium --smoke-test` | Verifies 0 Metal API validation errors, draw count, and non-blank varied pixels across **both** realms |
+| Headless GPU benchmark | `./target/release/aetherium --bench` | Reports `ms/frame`, `FPS`, and per-pass draw counts at `1920x1080` and `2560x1520` for **both** realms |
 | Web WASM + bindings build | `./build_web.sh` | Runs `wasm32-unknown-unknown --release --lib` + `wasm-bindgen --target web --no-typescript` into `pkg/` |
 | Local web preview | `python3 -m http.server 8123` | Serve repo root and open `http://localhost:8123/` |
 
-### Current Verified Baseline (Grand Solstice & Clockwork Wonders, Apple M1)
-- `cargo test --lib`: **14/14 passed**, 0 warnings.
+### Current Verified Baseline (Multi-Realm Engine Split + Daily Mode + Solaris Sun-Atoll, Apple M1)
+- `cargo test --lib`: **16/16 passed**, 0 warnings (includes `daily_seed_and_share_card_are_deterministic` and `all_realms_pass_bfs_reachability_and_build_frame`).
 - Native release & WASM builds: **0 compiler warnings** (the pre-existing transitive `block v0.1.6` future-incompat notice from `wgpu`/`winit` is harmless and unrelated).
-- Smoke test: `METAL_SMOKE_OK: Apple M1 (Metal) | 2070 draws | 256x256 px | nonzero=65536/65536 varied=true`.
-- Benchmark:
-  - `1920x1080`: `15.10 ms/frame` (**66.2 FPS**) — `draws total=2076 shadow=804 opaque=795 trans=53 steam=213`
-  - `2560x1520`: `17.39 ms/frame` (**57.5 FPS**) — `draws total=2076 shadow=804 opaque=781 trans=52 steam=210`
-- WASM bundle size: `pkg/aetherium.js` `142K`, `pkg/aetherium_bg.wasm` `8.2M`.
+- Realm validation (`--validate-realms`):
+  - `Clockwork Isle`: `reachable_cells=3379 | interactables=64 | draws=2076`
+  - `Solaris Sun-Atoll`: `reachable_cells=3824 | interactables=55 | draws=287`
+- Smoke test (`--smoke-test`):
+  - `METAL_SMOKE_OK: Clockwork Isle | Apple M1 (Metal) | 2070 draws | 256x256 px | nonzero=65536/65536 varied=true`
+  - `METAL_SMOKE_OK: Solaris Sun-Atoll | Apple M1 (Metal) | 287 draws | 256x256 px | nonzero=65536/65536 varied=true`
+- Benchmark (`--bench`):
+  - `Clockwork Isle` `1920x1080`: `14.18 ms/frame` (**70.5 FPS**) — `draws total=2076 shadow=804 opaque=795 trans=53 steam=213`
+  - `Clockwork Isle` `2560x1520`: `16.31 ms/frame` (**61.3 FPS**) — `draws total=2076 shadow=804 opaque=781 trans=52 steam=210`
+  - `Solaris Sun-Atoll` `1920x1080`: `10.21 ms/frame` (**98.0 FPS**) — `draws total=287 shadow=124 opaque=149 trans=3 steam=0`
+  - `Solaris Sun-Atoll` `2560x1520`: `10.86 ms/frame` (**92.1 FPS**) — `draws total=287 shadow=124 opaque=149 trans=3 steam=0`
+- WASM bundle size: `pkg/aetherium.js` `142K`, `pkg/aetherium_bg.wasm` `8.3M`.
 
 ### Quality Bar Before Committing
 1. Maintain **0 compiler warnings** on **both** native (`cargo test --lib`, `cargo build --release`) and WASM (`./build_web.sh`).
@@ -61,8 +69,13 @@ Total source size: ~17,951 lines across 11 Rust modules and 11 WGSL shaders.
 ### Rust Modules (`src/`)
 | File | Responsibility |
 | --- | --- |
-| `src/main.rs` | CLI dispatch: `--smoke-test`, `--bench`, or `aetherium::run_native()` |
-| `src/lib.rs` | `winit` `ApplicationHandler`, `GpuContext`, input/mouse-look/touch/gamepad/zoom/photo-mode/Daguerreotype handling, scenic ride & snowball physics loops, `handle_action` state machine, dynamic texture dirty-sync, `tick()`, egui pass integration, cross-platform save/load, `--smoke-test`, `--bench` |
+| `src/main.rs` | CLI dispatch: `--smoke-test`, `--bench`, `--validate-realms`, or `aetherium::run_native()` |
+| `src/realm.rs` | Shared multi-realm contract: `RealmId`, `BiomeAtmosphere` (6 shader biome vectors), `RealmMapSpec`, `Realm` trait, and BFS `validate_realm_reachability` |
+| `src/daily.rs` | Zero-crate UTC calendar math (`days_from_civil` / `civil_from_days`), `DailyChallenge` seed/rotation (`#001` = `2026-12-26`), `DailyStats` streak persistence (`aetherium_daily_v1`), and Wordle-style `format_share_card` |
+| `src/realms/mod.rs` | Realm factory (`create_realm`) + automated BFS reachability & `build_frame` test across `RealmId::ALL` |
+| `src/realms/clockwork_isle.rs` | `ClockworkIsleRealm` wrapping `WorldScene` & `world.rs` |
+| `src/realms/solaris_atoll.rs` | `SolarisAtollRealm` — sunlit desert sandstone & turquoise-lagoon archipelago (Moorish arches, domes, Golden Sun Obelisk, 14 swaying palms, Solar Mirror Lighthouse, all 5 core puzzles + bonus relics/prisms) |
+| `src/lib.rs` | `winit` `ApplicationHandler`, `GpuContext`, `Realm` orchestration + dynamic terrain/ocean mesh swap (`sync_realm_meshes`), input/mouse-look/touch/gamepad/zoom/photo-mode/Daguerreotype handling, `handle_action`, `tick()`, egui pass, save/load + daily stats, `--validate-realms`, `--smoke-test`, `--bench` |
 | `src/gamepad.rs` | Zero-crate cross-platform gamepad support: direct Apple `GameController.framework` Objective-C binding on macOS + W3C HTML5 Gamepad API via `web-sys` on WASM (`trigger_rumble` via `vibrationActuator.playEffect("dual-rumble")`) |
 | `src/state.rs` | `GameState`, `ActiveModal` (incl. `Settings`), `JournalTab` (incl. `Gallery`), `WeatherMode`, `RideState`, `Snowball`, `Daguerreotype`, `UserSettings`, `InteractAction`, deterministic seeded RNG, puzzle generators, `JOURNAL_PAGES` (8 entries), `CYLINDER_META`, `ORGAN_TIMBRES`, `LIGHTHOUSE_TINTS`, `RELIC_META`, `YULE_COLORS`/`YULE_PATTERNS`, Owl hints, `to_save_string` / `from_save_string` |
 | `src/world.rs` | Single source of truth for terrain elevation (`get_terrain_height`, incl. SE Sea-Cave Grotto shelf & stair), collision/bounds (`is_walkable`), `SurfaceKind` (`Wood`, `IronGrate`, `SnowStone`), `get_region_name`, and core unit tests |
@@ -149,13 +162,19 @@ All puzzles are generated deterministically by `GameState::with_seed(seed)` and 
 6. **Bloom & Composite Pass** — bright pass, 2-octave Gaussian blur, FXAA, CA, SSAO, sun rays, AgX rolloff, ACES tonemap, split-tone, vignette, film grain (`post.wgsl`).
 7. **egui Overlay Pass** — renders directly on top of the surface texture (`LoadOp::Load`).
 
-### `FrameUniform` Side-Channels (Do NOT Change Struct Layout Casually!)
-`FrameUniform` is mirrored identically across Rust and every WGSL shader:
+### `FrameUniform` Side-Channels & Biome Atmosphere (Do NOT Change Struct Layout Casually!)
+`FrameUniform` is mirrored identically across Rust and **all 9 WGSL shaders** defining it:
 - `params`: `(time, dawn_blend, fog_density, exposure)`
 - `sky_color.w`: `yule_aurora_mode` (`0.0` = classic aurora; `1.0..=5.0` = active Solstice pattern + 1)
 - `fog_color.w`: `aurora_boost` (`0.0..=1.0`, scales northern aurora intensity in `sky.wgsl` and `water.wgsl`)
 - `sun_dir.w`: `snow_intensity` (scales snowfall wind drift, fall speed, and flake size in `world.wgsl`)
 - `ground_color.w`: `wave_chop` (scales Gerstner wave height in `water.wgsl`)
+- `biome_sky_top`: `(zenith.rgb, star_density)` (`0` = day, `1` = twilight, `2` = space)
+- `biome_sky_mid`: `(mid_sky.rgb, cloud_cover)`
+- `biome_sky_hor`: `(horizon.rgb, aurora_enabled)` (`0` = off, `1` = on)
+- `biome_water_deep`: `(deep_water.rgb, snow_cover)` (`0` = snow-free, `1` = winter snow blanket & roof caps)
+- `biome_water_shallow`: `(shallow_water.rgb, wet_shore)` (`0` = dry, `1` = glossy wet tide-line & puddles)
+- `biome_terrain_rock`: `(cliff_rock_tint.rgb, sand_tint_mix)` (`0` = winter turf, `1` = striated sandstone & desert sand)
 
 ### `ObjectUniform.params.w` Shader Dispatch Flags (`src/renderer.rs`)
 | Flag | `DrawCmd` Helper | Behavior |

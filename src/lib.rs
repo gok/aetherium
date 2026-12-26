@@ -1,7 +1,10 @@
 pub mod audio;
+pub mod daily;
 pub mod gamepad;
 pub mod geometry;
 pub mod player;
+pub mod realm;
+pub mod realms;
 pub mod renderer;
 pub mod scene;
 pub mod state;
@@ -20,10 +23,11 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use audio::AudioEngine;
+use daily::{format_share_card, DailyChallenge, DailyStats};
 use gamepad::GamepadManager;
 use player::PlayerController;
-use renderer::Renderer;
-use scene::WorldScene;
+use realm::{Realm, RealmId};
+use renderer::{MeshId, Renderer};
 use state::{
     ActiveModal, Daguerreotype, GameState, InteractAction, JournalTab, PendingMelody, RideState,
     Snowball, COMPASS_LABELS, CYLINDER_META, ORGAN_NOTES, ORGAN_TIMBRES,
@@ -168,7 +172,10 @@ pub struct App {
     proxy: EventLoopProxy<AppEvent>,
     gpu: Option<GpuContext>,
     state: GameState,
-    scene: WorldScene,
+    realm: Box<dyn Realm>,
+    daily: DailyChallenge,
+    daily_stats: DailyStats,
+    meshes_realm_id: RealmId,
     player: PlayerController,
     audio: AudioEngine,
     gamepad: GamepadManager,
@@ -387,21 +394,33 @@ fn sync_modal_transition_inner(
 
 impl App {
     pub fn new(proxy: EventLoopProxy<AppEvent>) -> Self {
-        let mut state = GameState::default();
+        let daily = DailyChallenge::today_utc();
+        let daily_stats = load_daily_stats();
+        let mut state = GameState::with_seed(daily.seed);
+        state.realm_id = daily.realm_id;
+        state.is_daily = true;
+        state.daily_date = Some(daily.date_str.clone());
         state.has_saved_game = load_saved_progress().is_some();
-        let mut scene = WorldScene::new();
-        scene.update_labels(&state);
+        let mut realm = realms::create_realm(state.realm_id);
+        realm.update_labels(&state);
+        let (spawn_pos, spawn_yaw) = realm.spawn_pose();
+        let mut player = PlayerController::new();
+        player.reset_at(spawn_pos, spawn_yaw);
         state.dirty_gauges = true;
         #[cfg(target_arch = "wasm32")]
         let touch_mode = detect_touch_device();
         #[cfg(not(target_arch = "wasm32"))]
         let touch_mode = false;
+        let meshes_realm_id = RealmId::ClockworkIsle;
         Self {
             proxy,
             gpu: None,
             state,
-            scene,
-            player: PlayerController::new(),
+            realm,
+            daily,
+            daily_stats,
+            meshes_realm_id,
+            player,
             audio: AudioEngine::new(),
             gamepad: GamepadManager::new(),
             last_frame: Instant::now(),
@@ -428,6 +447,36 @@ impl App {
         save_state_to_storage(&self.state);
     }
 
+    fn sync_realm_meshes(&mut self) {
+        let target = self.realm.id();
+        if self.meshes_realm_id == target {
+            return;
+        }
+        if let Some(gpu) = self.gpu.as_mut() {
+            let terrain = geometry::make_terrain_mesh_with(140.0, 110, |x, z| {
+                self.realm.terrain_height(x, z, false)
+            });
+            let ocean = geometry::make_ocean_mesh_with(380.0, 110, |x, z| {
+                self.realm.terrain_height(x, z, false)
+            });
+            gpu.renderer.replace_mesh(MeshId::Terrain, &terrain);
+            gpu.renderer.replace_mesh(MeshId::Ocean, &ocean);
+            self.meshes_realm_id = target;
+        }
+    }
+
+    fn load_realm(&mut self, realm_id: RealmId, seed: u64, is_daily: bool, daily_date: Option<String>, start_now: bool) {
+        let has_saved = self.state.has_saved_game;
+        self.state.reset_with(realm_id, seed, is_daily, daily_date);
+        self.state.started = start_now;
+        self.state.has_saved_game = has_saved;
+        self.realm = realms::create_realm(realm_id);
+        self.realm.update_labels(&self.state);
+        let (spawn_pos, spawn_yaw) = self.realm.spawn_pose();
+        self.player.reset_at(spawn_pos, spawn_yaw);
+        self.sync_realm_meshes();
+    }
+
     fn throw_snowball(&mut self) {
         self.audio.unlock();
         if self.state.snowballs.len() >= 6 {
@@ -443,28 +492,16 @@ impl App {
     }
 
     fn disembark_ride(&mut self) {
-        match self.state.ride {
-            RideState::Walking => {}
-            RideState::Cableway { progress, .. } => {
-                self.state.ride = RideState::Walking;
-                if progress < 0.5 {
-                    let y = world::get_terrain_height(-15.0, -18.2, self.state.bridge_lowered);
-                    self.player.pos = Vec3::new(-15.0, y + self.player.eye_height, -18.2);
-                    self.state.show_toast("Stepped off the gondola onto the Observatory Terrace.", 2.6);
-                } else {
-                    let y = world::get_terrain_height(15.6, -18.0, self.state.bridge_lowered);
-                    self.player.pos = Vec3::new(15.6, y + self.player.eye_height, -18.0);
-                    self.state.show_toast("Stepped off the gondola onto the Artificer's Lookout.", 2.6);
-                }
-                self.audio.play_footstep_surface(world::SurfaceKind::Wood);
-            }
-            RideState::SkiffCruise { .. } => {
-                self.state.ride = RideState::Walking;
-                let y = world::get_terrain_height(-1.6, 31.5, self.state.bridge_lowered);
-                self.player.pos = Vec3::new(-1.6, y + self.player.eye_height, 31.5);
-                self.audio.play_footstep_surface(world::SurfaceKind::Wood);
-                self.state.show_toast("Moored the steam skiff back along the Arrival Pier.", 2.8);
-            }
+        if matches!(self.state.ride, RideState::Walking) {
+            return;
+        }
+        let ride = self.state.ride;
+        self.state.ride = RideState::Walking;
+        let (pos, msg) = self.realm.disembark_pose(ride, self.state.bridge_lowered);
+        self.player.pos = pos;
+        self.audio.play_footstep_surface(world::SurfaceKind::Wood);
+        if !msg.is_empty() {
+            self.state.show_toast(msg, 2.8);
         }
     }
 
@@ -476,7 +513,7 @@ impl App {
         if self.state.gallery.len() >= 12 {
             self.state.gallery.remove(0);
         }
-        let region = world::get_region_name(self.player.pos.x, self.player.pos.z).to_string();
+        let region = self.realm.region_name(self.player.pos.x, self.player.pos.z).to_string();
         let heading = ((-self.player.yaw).rem_euclid(std::f32::consts::TAU)).to_degrees();
         let heading_label = COMPASS_LABELS[(((heading + 22.5) / 45.0) as usize) % 8];
         let plate_num = self.state.gallery.len() + 1;
@@ -646,7 +683,6 @@ impl App {
             InteractAction::ResetValves => {
                 self.state.foundry_valves = [false; 4];
                 self.state.valve_burst = [1.0; 4];
-                self.scene.bleed_lever_kick = 1.0;
                 self.state.dirty_gauges = true;
                 self.audio.play_steam();
                 self.state.show_toast("Steam hisses into the rafters as the manifold vents.", 3.5);
@@ -667,7 +703,6 @@ impl App {
                 }
             }
             InteractAction::TestOrganChord => {
-                self.scene.organ_lever_kick = 1.0;
                 self.audio.play_lever();
                 self.state.pending_melody = Some(PendingMelody {
                     timer: 0.12,
@@ -684,7 +719,6 @@ impl App {
                 self.audio.play_ratchet();
             }
             InteractAction::AlignAstrolabe => {
-                self.scene.align_lever_kick = 1.0;
                 self.audio.play_lever();
                 if self.state.is_astrolabe_aligned() {
                     if !self.state.observatory_solved {
@@ -771,7 +805,7 @@ impl App {
                     self.audio.play_yule_pattern_carol(next_pat);
                     self.state.show_toast(format!("The lights shift — {name}."), 3.6);
                 }
-                self.scene.update_labels(&self.state);
+                self.realm.update_labels(&self.state);
             }
             InteractAction::InspectYuleBox => {
                 if self.state.yule_solved {
@@ -788,6 +822,7 @@ impl App {
             }
             InteractAction::InteractClockworkOwl => {
                 self.state.owl_react_timer = 1.9;
+                self.state.hints_used += 1;
                 self.audio.play_owl_hoot();
                 let hint = self.state.owl_hint_message();
                 self.state.show_toast(hint, 5.4);
@@ -970,7 +1005,7 @@ impl App {
                 }
             }
         }
-        self.scene.update_labels(&self.state);
+        self.realm.update_labels(&self.state);
         self.sync_modal_transition(false);
         self.save_progress();
     }
@@ -996,6 +1031,10 @@ impl App {
             self.state.awakened_timer += dt;
             if self.state.awakened_timer > 2.4 {
                 self.state.victory_shown = true;
+                if self.state.is_daily {
+                    self.daily_stats.record_completion(&self.daily.date_str, self.state.elapsed_sec.max(0.0) as u32);
+                    save_daily_stats(&self.daily_stats);
+                }
                 self.state.modal = ActiveModal::Victory;
                 self.sync_modal_transition(false);
             }
@@ -1089,7 +1128,7 @@ impl App {
                 if self.state.photo_mode {
                     self.snap_daguerreotype();
                 } else if let Some(idx) = self.player.hovered_idx {
-                    let act = self.scene.interactables[idx].action;
+                    let act = self.realm.interactables()[idx].action;
                     self.handle_action(act);
                 }
             }
@@ -1186,10 +1225,16 @@ impl App {
             self.set_mouse_look(false);
         }
         // Advance active scenic rides or normal player locomotion
+        let bridge_lowered = self.state.bridge_lowered;
         match self.state.ride {
             RideState::Walking => {
-                if self.player.update_movement(dt, self.state.bridge_lowered, &self.scene.obstacles, &self.scene.walls, can_control) {
-                    let surf = world::get_surface_kind(self.player.pos.x, self.player.pos.z, self.state.bridge_lowered);
+                if self.player.update_movement_with(
+                    dt,
+                    can_control,
+                    |x, z| self.realm.is_walkable(x, z, bridge_lowered),
+                    |x, z| self.realm.terrain_height(x, z, bridge_lowered),
+                ) {
+                    let surf = self.realm.surface_kind(self.player.pos.x, self.player.pos.z, bridge_lowered);
                     self.audio.play_footstep_surface(surf);
                 }
             }
@@ -1200,7 +1245,7 @@ impl App {
                     self.disembark_ride();
                 } else {
                     self.state.ride = RideState::Cableway { progress: next_p, dir };
-                    self.player.pos = scene::cableway_gondola_pos(next_p) + Vec3::Y * 1.45;
+                    self.player.pos = self.realm.cableway_pos(next_p) + Vec3::Y * 1.45;
                 }
             }
             RideState::SkiffCruise { progress } => {
@@ -1209,13 +1254,14 @@ impl App {
                     self.disembark_ride();
                 } else {
                     self.state.ride = RideState::SkiffCruise { progress: next_p };
-                    let (skiff_pos, _) = scene::skiff_cruise_pose(next_p, t);
+                    let (skiff_pos, _) = self.realm.skiff_pose(next_p, t);
                     self.player.pos = skiff_pos + Vec3::Y * 1.75;
                 }
             }
         }
 
         // Step flying snowballs and fun target interactions
+        let (t_snow, t_bell, t_owl) = self.realm.snowball_targets();
         let mut keep_snowballs = Vec::with_capacity(self.state.snowballs.len());
         let mut hit_snowman = false;
         let mut hit_bell = false;
@@ -1225,23 +1271,29 @@ impl App {
             sb.age += dt;
             sb.vel.y -= 14.5 * dt;
             sb.pos += sb.vel * dt;
-            if (sb.pos.x - 5.2).hypot(sb.pos.z - 20.6) < 1.4 && (sb.pos.y - 2.6).abs() < 1.8 {
-                hit_snowman = true;
-                continue;
+            if let Some(sp) = t_snow {
+                if (sb.pos.x - sp.x).hypot(sb.pos.z - sp.z) < 1.4 && (sb.pos.y - sp.y).abs() < 1.8 {
+                    hit_snowman = true;
+                    continue;
+                }
             }
-            if sb.pos.distance(Vec3::new(16.8, 4.1, 29.2)) < 1.3 {
-                hit_bell = true;
-                continue;
+            if let Some(bp) = t_bell {
+                if sb.pos.distance(bp) < 1.3 {
+                    hit_bell = true;
+                    continue;
+                }
             }
-            if sb.pos.distance(Vec3::new(-4.2, 5.5, 10.6)) < 0.95 {
-                hit_owl = true;
-                continue;
+            if let Some(op) = t_owl {
+                if sb.pos.distance(op) < 0.95 {
+                    hit_owl = true;
+                    continue;
+                }
             }
             if sb.pos.y <= 0.15 {
                 splash_at = Some(Vec3::new(sb.pos.x, 0.2, sb.pos.z));
                 continue;
             }
-            let ground = world::get_terrain_height(sb.pos.x, sb.pos.z, self.state.bridge_lowered);
+            let ground = self.realm.terrain_height(sb.pos.x, sb.pos.z, self.state.bridge_lowered);
             if sb.pos.y > ground && sb.age <= 4.5 {
                 keep_snowballs.push(sb);
             }
@@ -1277,7 +1329,7 @@ impl App {
                 &self.state.settings,
             );
         }
-        self.scene.step_animations(dt, &mut self.state);
+        self.realm.step_animations(dt, &mut self.state);
         self.player.shake_offset = if self.state.camera_shake > 0.001 {
             let amp = (self.state.camera_shake * self.state.camera_shake).min(1.5) * 0.036;
             Vec3::new((t * 31.0).sin() * amp * 0.65, (t * 43.0).cos() * amp, (t * 27.0).sin() * amp * 0.45)
@@ -1340,13 +1392,13 @@ impl App {
         self.last_view_proj = view_proj;
 
         self.player.update_hover(
-            &self.scene.interactables,
+            self.realm.interactables(),
             view_proj,
             logical_w,
             logical_h,
             can_control,
         );
-        let hovered_action = self.player.hovered_idx.map(|i| self.scene.interactables[i].action);
+        let hovered_action = self.player.hovered_idx.map(|i| self.realm.interactables()[i].action);
 
         // Sync dynamic textures only when dirty
         if self.state.dirty_gauges {
@@ -1422,7 +1474,7 @@ impl App {
         }
 
         // Build scene draw commands & frame uniform
-        let (frame_u, draws) = self.scene.build_frame(&self.state, t, view_proj, cam_pos, hovered_action);
+        let (frame_u, draws) = self.realm.build_frame(&self.state, t, view_proj, cam_pos, hovered_action);
 
         // Run egui frame (force logical CSS rect on WASM so DPR 3.0 iPhones match clamped backing buffer 1:1)
         #[allow(unused_mut)]
@@ -1434,7 +1486,7 @@ impl App {
                 egui::vec2(logical_w, logical_h),
             ));
         }
-        let hovered_ref = self.player.hovered_idx.map(|i| &self.scene.interactables[i]);
+        let hovered_ref = self.player.hovered_idx.map(|i| &self.realm.interactables()[i]);
         let touch_mode = self.touch_mode;
         let touch_move = self.player.touch_move;
         let mut ui_actions = ui::UiActions::default();
@@ -1442,6 +1494,9 @@ impl App {
             ui_actions = ui::draw_ui(
                 ctx,
                 &mut self.state,
+                self.realm.as_ref(),
+                &self.daily,
+                &self.daily_stats,
                 self.player.pos,
                 self.player.yaw,
                 hovered_ref,
@@ -1466,9 +1521,46 @@ impl App {
         // Handle UI actions
         let modal_closed_by_click = ui_actions.modal_closed_by_click;
         let continue_clicked = ui_actions.continue_clicked || gp_continue;
-        let start_clicked = ui_actions.start_clicked || gp_start;
+        let start_clicked = ui_actions.start_clicked;
+        let start_daily = ui_actions.start_daily || gp_start;
+        let select_realm = ui_actions.select_realm;
+        let copy_share_card = ui_actions.copy_share_card;
         let restart_clicked = ui_actions.restart_clicked;
         let interact_clicked = ui_actions.interact_clicked;
+        if copy_share_card {
+            let daily_opt = if self.state.is_daily { Some(&self.daily) } else { None };
+            let card = format_share_card(daily_opt, self.state.realm_id, &self.state);
+            gpu.egui_ctx.copy_text(card);
+            self.state.show_toast("Copied result card to clipboard!", 3.2);
+        }
+        if let Some(target_realm) = select_realm {
+            let was_started = self.state.started;
+            let next_seed = state::runtime_entropy_seed();
+            self.load_realm(target_realm, next_seed, false, None, was_started);
+            if was_started {
+                save_state_to_storage(&self.state);
+                self.state.show_toast(format!("Arrived at {}.", target_realm.title()), 4.2);
+            }
+        }
+        if start_daily {
+            let rid = self.daily.realm_id;
+            let dseed = self.daily.seed;
+            let ddate = self.daily.date_str.clone();
+            let dnum = self.daily.day_number;
+            self.load_realm(rid, dseed, true, Some(ddate), true);
+            self.audio.unlock();
+            self.audio.start_ambient();
+            save_state_to_storage(&self.state);
+            self.state.show_toast(
+                format!("Daily #{dnum:03}: {} — explore, solve, and share your time!", rid.title()),
+                5.4,
+            );
+            if !self.touch_mode {
+                if let Some(gpu) = &self.gpu {
+                    apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+                }
+            }
+        }
         if continue_clicked {
             if let Some(loaded) = load_saved_progress() {
                 let backend = self.state.backend_name.clone();
@@ -1482,46 +1574,46 @@ impl App {
                 self.state.backend_name = backend;
                 self.state.adapter_name = adapter;
                 self.state.muted = muted;
-                self.scene.update_labels(&self.state);
+                self.realm = realms::create_realm(self.state.realm_id);
+                self.realm.update_labels(&self.state);
+                let (sp, sy) = self.realm.spawn_pose();
+                self.player.reset_at(sp, sy);
+                self.sync_realm_meshes();
                 self.audio.unlock();
                 self.audio.start_ambient();
-                self.state.show_toast("Welcome back to Aetherium — your expedition resumes.", 4.2);
+                self.state.show_toast(format!("Welcome back to {} — your expedition resumes.", self.state.realm_id.title()), 4.2);
                 if !self.touch_mode {
-                    apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+                    if let Some(gpu) = &self.gpu {
+                        apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+                    }
                 }
             }
         }
         if start_clicked {
             clear_saved_progress();
-            let backend = self.state.backend_name.clone();
-            let adapter = self.state.adapter_name.clone();
-            let muted = self.state.muted;
-            let gp_conn = self.state.gamepad_connected;
-            self.state = GameState::default();
-            self.state.started = true;
-            self.state.elapsed_sec = 0.0;
-            self.state.gamepad_connected = gp_conn;
-            self.state.backend_name = backend;
-            self.state.adapter_name = adapter;
-            self.state.muted = muted;
-            self.player.reset();
-            self.scene.update_labels(&self.state);
+            let rid = self.state.realm_id;
+            let next_seed = state::runtime_entropy_seed();
+            self.load_realm(rid, next_seed, false, None, true);
             self.audio.unlock();
             self.audio.start_ambient();
             save_state_to_storage(&self.state);
-            self.state.show_toast("Dusk lingers over the Arrival Pier. Read Aldous Vance's weathered leaf on the lectern ahead.", 5.6);
+            self.state.show_toast(format!("Fresh expedition in {}. Read the weathered leaf ahead!", rid.title()), 5.0);
             if !self.touch_mode {
-                apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+                if let Some(gpu) = &self.gpu {
+                    apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+                }
             }
         }
         if restart_clicked {
             clear_saved_progress();
-            self.state.reset();
-            self.player.reset();
-            self.scene.update_labels(&self.state);
+            let rid = self.state.realm_id;
+            let next_seed = state::runtime_entropy_seed();
+            self.load_realm(rid, next_seed, false, None, true);
             save_state_to_storage(&self.state);
             if !self.touch_mode {
-                apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+                if let Some(gpu) = &self.gpu {
+                    apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+                }
             }
         }
         if ui_actions.toggle_mute {
@@ -1545,8 +1637,9 @@ impl App {
         if ui_actions.settings_changed {
             save_state_to_storage(&self.state);
         }
+        let modal_win = self.gpu.as_ref().map(|g| &*g.window);
         sync_modal_transition_inner(
-            Some(&gpu.window),
+            modal_win,
             &self.state,
             &mut self.player,
             &mut self.prev_modal_open,
@@ -1560,7 +1653,7 @@ impl App {
         }
         if interact_clicked && matches!(self.state.modal, ActiveModal::None) {
             if let Some(idx) = self.player.hovered_idx {
-                let act = self.scene.interactables[idx].action;
+                let act = self.realm.interactables()[idx].action;
                 self.handle_action(act);
             }
         }
@@ -1671,6 +1764,7 @@ impl ApplicationHandler<AppEvent> for App {
                     self.state.backend_name = gpu.renderer.backend_name.clone();
                     self.state.adapter_name = gpu.renderer.adapter_name.clone();
                     self.gpu = Some(gpu);
+                    self.sync_realm_meshes();
                 }
                 Err(e) => {
                     log::error!("GPU initialization failed: {e}");
@@ -1721,6 +1815,7 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 gpu.window.request_redraw();
                 self.gpu = Some(*gpu);
+                self.sync_realm_meshes();
             }
             AppEvent::GpuFailed(msg) => {
                 log::error!("Async GPU init failed: {msg}");
@@ -1808,7 +1903,7 @@ impl ApplicationHandler<AppEvent> for App {
                                     if !matches!(self.state.ride, RideState::Walking) {
                                         self.disembark_ride();
                                     } else if let Some(idx) = self.player.hovered_idx {
-                                        let act = self.scene.interactables[idx].action;
+                                        let act = self.realm.interactables()[idx].action;
                                         self.handle_action(act);
                                     }
                                 }
@@ -1821,7 +1916,8 @@ impl ApplicationHandler<AppEvent> for App {
                                 KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4 | KeyCode::Digit5
                                     if !ke.repeat && matches!(self.state.modal, ActiveModal::None) =>
                                 {
-                                    let d_org = (self.player.pos.x - 32.0).hypot(self.player.pos.z - 4.0);
+                                    let org_c = self.realm.organ_center();
+                                    let d_org = (self.player.pos.x - org_c[0]).hypot(self.player.pos.z - org_c[1]);
                                     if d_org < 14.0 || self.state.conservatory_solved {
                                         let note_i = match code {
                                             KeyCode::Digit1 => 0,
@@ -2022,14 +2118,14 @@ impl ApplicationHandler<AppEvent> for App {
                             self.look_touch_id = None;
                             if is_tap {
                                 if let Some(idx) = self.player.pick_at(
-                                    &self.scene.interactables,
+                                    self.realm.interactables(),
                                     self.last_view_proj,
                                     logical_w,
                                     logical_h,
                                     (lx, ly),
                                     8.5,
                                 ) {
-                                    let act = self.scene.interactables[idx].action;
+                                    let act = self.realm.interactables()[idx].action;
                                     self.handle_action(act);
                                 }
                             }
@@ -2053,7 +2149,7 @@ impl ApplicationHandler<AppEvent> for App {
                     if btn_state == ElementState::Pressed {
                         self.audio.unlock();
                         if let Some(idx) = self.player.hovered_idx {
-                            let act = self.scene.interactables[idx].action;
+                            let act = self.realm.interactables()[idx].action;
                             let was_open = !matches!(self.state.modal, ActiveModal::None);
                             self.handle_action(act);
                             if !was_open && !matches!(self.state.modal, ActiveModal::None) {
@@ -2082,7 +2178,7 @@ impl ApplicationHandler<AppEvent> for App {
                     self.player.dragging = false;
                     if !self.player.drag_moved && self.suppress_click_interact_timer <= 0.0 {
                         if let Some(idx) = self.player.hovered_idx {
-                            let act = self.scene.interactables[idx].action;
+                            let act = self.realm.interactables()[idx].action;
                             self.handle_action(act);
                         }
                     }
@@ -2175,6 +2271,64 @@ pub fn run_wasm() {
     event_loop.spawn_app(app);
 }
 
+fn save_daily_stats(stats: &DailyStats) {
+    let data = stats.to_storage_string();
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(Ok(Some(storage))) = web_sys::window().map(|w| w.local_storage()) {
+            let _ = storage.set_item("aetherium_daily_v1", &data);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let path = std::path::PathBuf::from(home).join(".aetherium_daily_v1");
+            let _ = std::fs::write(path, data);
+        }
+    }
+}
+
+fn load_daily_stats() -> DailyStats {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let raw = web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .and_then(|s| s.get_item("aetherium_daily_v1").ok().flatten());
+        raw.map(|r| DailyStats::from_storage_string(&r)).unwrap_or_default()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let raw = std::env::var_os("HOME")
+            .map(|h| std::path::PathBuf::from(h).join(".aetherium_daily_v1"))
+            .and_then(|p| std::fs::read_to_string(p).ok());
+        raw.map(|r| DailyStats::from_storage_string(&r)).unwrap_or_default()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_validate_realms() -> Result<(), String> {
+    for id in RealmId::ALL {
+        let mut r = realms::create_realm(id);
+        let mut st = GameState::with_seed(42);
+        st.realm_id = id;
+        r.update_labels(&st);
+        let cells = realm::validate_realm_reachability(r.as_ref())?;
+        let (spawn, _) = r.spawn_pose();
+        let proj = Mat4::perspective_rh(62.0_f32.to_radians(), 16.0 / 9.0, 0.06, 340.0);
+        let view = Mat4::look_at_rh(spawn, Vec3::new(0.0, 5.0, 0.0), Vec3::Y);
+        let (_fu, draws) = r.build_frame(&st, 1.0, proj * view, spawn, None);
+        println!(
+            "REALM_VALID_OK: {} ({}) | reachable_cells={} | interactables={} | draws={}",
+            id.title(),
+            id.id_str(),
+            cells,
+            r.interactables().len(),
+            draws.len(),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_smoke_test() -> Result<(), String> {
     pollster::block_on(async {
@@ -2204,80 +2358,95 @@ pub fn run_smoke_test() -> Result<(), String> {
         });
         let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let scene = WorldScene::new();
-        let state = GameState::default();
-        let cam_pos = Vec3::new(18.0, 14.0, 38.0);
-        let proj = Mat4::perspective_rh(62.0_f32.to_radians(), 1.0, 0.15, 340.0);
-        let view = Mat4::look_at_rh(cam_pos, Vec3::new(0.0, 5.5, 0.0), Vec3::Y);
-        let (frame_u, draws) = scene.build_frame(&state, 1.25, proj * view, cam_pos, None);
+        for id in RealmId::ALL {
+            let mut realm = realms::create_realm(id);
+            let mut state = GameState::default();
+            state.realm_id = id;
+            realm.update_labels(&state);
 
-        let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("smoke-enc") });
-        renderer.encode_scene(&mut encoder, &color_view, &frame_u, &draws);
+            let terrain = geometry::make_terrain_mesh_with(140.0, 110, |x, z| {
+                realm.terrain_height(x, z, false)
+            });
+            let ocean = geometry::make_ocean_mesh_with(380.0, 110, |x, z| {
+                realm.terrain_height(x, z, false)
+            });
+            renderer.replace_mesh(MeshId::Terrain, &terrain);
+            renderer.replace_mesh(MeshId::Ocean, &ocean);
 
-        let bytes_per_row = w * 4;
-        let read_buf = renderer.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("smoke-read"),
-            size: (bytes_per_row * h) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &color_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &read_buf,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(bytes_per_row),
-                    rows_per_image: Some(h),
+            let cam_pos = Vec3::new(18.0, 14.0, 38.0);
+            let proj = Mat4::perspective_rh(62.0_f32.to_radians(), 1.0, 0.15, 340.0);
+            let view = Mat4::look_at_rh(cam_pos, Vec3::new(0.0, 5.5, 0.0), Vec3::Y);
+            let (frame_u, draws) = realm.build_frame(&state, 1.25, proj * view, cam_pos, None);
+
+            let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("smoke-enc") });
+            renderer.encode_scene(&mut encoder, &color_view, &frame_u, &draws);
+
+            let bytes_per_row = w * 4;
+            let read_buf = renderer.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("smoke-read"),
+                size: (bytes_per_row * h) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &color_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
                 },
-            },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
-        renderer.queue.submit(Some(encoder.finish()));
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &read_buf,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(bytes_per_row),
+                        rows_per_image: Some(h),
+                    },
+                },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+            renderer.queue.submit(Some(encoder.finish()));
 
-        let slice = read_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        renderer.device.poll(wgpu::Maintain::Wait);
-        rx.recv().map_err(|e| format!("recv error: {e}"))?.map_err(|e| format!("map error: {e}"))?;
+            let slice = read_buf.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+            renderer.device.poll(wgpu::Maintain::Wait);
+            rx.recv().map_err(|e| format!("recv error: {e}"))?.map_err(|e| format!("map error: {e}"))?;
 
-        let data = slice.get_mapped_range();
-        let mut nonzero = 0usize;
-        let first = [data[0], data[1], data[2]];
-        let mut varied = false;
-        for px in data.chunks_exact(4) {
-            if px[0] > 0 || px[1] > 0 || px[2] > 0 {
-                nonzero += 1;
+            let data = slice.get_mapped_range();
+            let mut nonzero = 0usize;
+            let first = [data[0], data[1], data[2]];
+            let mut varied = false;
+            for px in data.chunks_exact(4) {
+                if px[0] > 0 || px[1] > 0 || px[2] > 0 {
+                    nonzero += 1;
+                }
+                if px[0] != first[0] || px[1] != first[1] || px[2] != first[2] {
+                    varied = true;
+                }
             }
-            if px[0] != first[0] || px[1] != first[1] || px[2] != first[2] {
-                varied = true;
+            drop(data);
+            read_buf.unmap();
+
+            if nonzero < (w * h / 2) as usize || !varied {
+                return Err(format!("{} rendered frame unexpectedly blank (nonzero={nonzero}, varied={varied})", id.title()));
             }
-        }
-        drop(data);
-        read_buf.unmap();
 
-        if nonzero < (w * h / 2) as usize || !varied {
-            return Err(format!("Rendered frame unexpectedly blank (nonzero={nonzero}, varied={varied})"));
+            println!(
+                "METAL_SMOKE_OK: {} | {} ({}) | {} draws | {}x{} px | nonzero={}/{} varied={}",
+                id.title(),
+                renderer.adapter_name,
+                renderer.backend_name,
+                draws.len(),
+                w,
+                h,
+                nonzero,
+                w * h,
+                varied
+            );
         }
-
-        println!(
-            "METAL_SMOKE_OK: {} ({}) | {} draws | {}x{} px | nonzero={}/{} varied={}",
-            renderer.adapter_name,
-            renderer.backend_name,
-            draws.len(),
-            w,
-            h,
-            nonzero,
-            w * h,
-            varied
-        );
         Ok(())
     })
 }
@@ -2297,53 +2466,65 @@ pub fn run_bench() -> Result<(), String> {
 
         let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
         let mut renderer = Renderer::new(device, queue, &adapter, fmt, 1920, 1080).await;
-        let scene = WorldScene::new();
-        let state = GameState::default();
-        // Demanding gameplay view: across Central Clockwork Plaza toward Foundry smokestacks, steam grates & ocean
-        let cam_pos = Vec3::new(12.0, 6.2, 11.0);
-        let target = Vec3::new(-28.0, 8.5, 4.0);
 
-        for &(w, h) in &[(1920u32, 1080u32), (2560u32, 1520u32)] {
-            renderer.ensure_depth_size(w, h);
-            let color_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("bench-color"),
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: fmt,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
+        for id in RealmId::ALL {
+            let mut realm = realms::create_realm(id);
+            let mut state = GameState::default();
+            state.realm_id = id;
+            realm.update_labels(&state);
+
+            let terrain = geometry::make_terrain_mesh_with(140.0, 110, |x, z| {
+                realm.terrain_height(x, z, false)
             });
-            let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
-            let aspect = w as f32 / h as f32;
-            let proj = Mat4::perspective_rh(62.0_f32.to_radians(), aspect, 0.15, 340.0);
-            let view = Mat4::look_at_rh(cam_pos, target, Vec3::Y);
-            let vp = proj * view;
+            let ocean = geometry::make_ocean_mesh_with(380.0, 110, |x, z| {
+                realm.terrain_height(x, z, false)
+            });
+            renderer.replace_mesh(MeshId::Terrain, &terrain);
+            renderer.replace_mesh(MeshId::Ocean, &ocean);
 
-            // Warmup
-            for i in 0..5 {
-                let (frame_u, draws) = scene.build_frame(&state, 2.0 + i as f32 * 0.016, vp, cam_pos, None);
-                renderer.render_scene(&color_view, &frame_u, &draws);
-                renderer.device.poll(wgpu::Maintain::Wait);
-            }
+            let cam_pos = Vec3::new(12.0, 6.2, 11.0);
+            let target = Vec3::new(-28.0, 8.5, 4.0);
 
-            // Timed batch of 30 frames
-            let t0 = Instant::now();
-            let frames = 30usize;
-            for i in 0..frames {
-                let (frame_u, draws) = scene.build_frame(&state, 3.0 + i as f32 * 0.016, vp, cam_pos, None);
-                renderer.render_scene(&color_view, &frame_u, &draws);
-                renderer.device.poll(wgpu::Maintain::Wait);
+            for &(w, h) in &[(1920u32, 1080u32), (2560u32, 1520u32)] {
+                renderer.ensure_depth_size(w, h);
+                let color_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("bench-color"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: fmt,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                });
+                let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                let aspect = w as f32 / h as f32;
+                let proj = Mat4::perspective_rh(62.0_f32.to_radians(), aspect, 0.15, 340.0);
+                let view = Mat4::look_at_rh(cam_pos, target, Vec3::Y);
+                let vp = proj * view;
+
+                for i in 0..5 {
+                    let (frame_u, draws) = realm.build_frame(&state, 2.0 + i as f32 * 0.016, vp, cam_pos, None);
+                    renderer.render_scene(&color_view, &frame_u, &draws);
+                    renderer.device.poll(wgpu::Maintain::Wait);
+                }
+
+                let t0 = Instant::now();
+                let frames = 30usize;
+                for i in 0..frames {
+                    let (frame_u, draws) = realm.build_frame(&state, 3.0 + i as f32 * 0.016, vp, cam_pos, None);
+                    renderer.render_scene(&color_view, &frame_u, &draws);
+                    renderer.device.poll(wgpu::Maintain::Wait);
+                }
+                let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                let avg_ms = elapsed_ms / frames as f64;
+                let fps = 1000.0 / avg_ms;
+                let (total, sh, op, tr, st) = renderer.last_frame_stats;
+                println!(
+                    "METAL_BENCH_OK: {} | {} | {}x{} | {:.2} ms/frame ({:.1} FPS) | draws total={} shadow={} opaque={} trans={} steam={}",
+                    id.title(), renderer.adapter_name, w, h, avg_ms, fps, total, sh, op, tr, st
+                );
             }
-            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            let avg_ms = elapsed_ms / frames as f64;
-            let fps = 1000.0 / avg_ms;
-            let (total, sh, op, tr, st) = renderer.last_frame_stats;
-            println!(
-                "METAL_BENCH_OK: {} | {}x{} | {:.2} ms/frame ({:.1} FPS) | draws total={} shadow={} opaque={} trans={} steam={}",
-                renderer.adapter_name, w, h, avg_ms, fps, total, sh, op, tr, st
-            );
         }
         Ok(())
     })

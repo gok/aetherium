@@ -482,6 +482,10 @@ pub fn make_toothed_gear(radius: f32, thickness: f32, teeth: u32) -> MeshData {
 }
 
 pub fn make_terrain_mesh(size: f32, segs: u32) -> MeshData {
+    make_terrain_mesh_with(size, segs, |x, z| get_terrain_height(x, z, false))
+}
+
+pub fn make_terrain_mesh_with(size: f32, segs: u32, height_fn: impl Fn(f32, f32) -> f32) -> MeshData {
     let mut v = Vec::new();
     let mut i = Vec::new();
     let step = size / segs as f32;
@@ -492,9 +496,9 @@ pub fn make_terrain_mesh(size: f32, segs: u32) -> MeshData {
         for rx in 0..=segs {
             let x = -half + rx as f32 * step;
             let z = -half + rz as f32 * step;
-            let y = get_terrain_height(x, z, false);
-            let hx = get_terrain_height(x + eps, z, false) - get_terrain_height(x - eps, z, false);
-            let hz = get_terrain_height(x, z + eps, false) - get_terrain_height(x, z - eps, false);
+            let y = height_fn(x, z);
+            let hx = height_fn(x + eps, z) - height_fn(x - eps, z);
+            let hz = height_fn(x, z + eps) - height_fn(x, z - eps);
             let n = Vec3::new(-hx, 2.0 * eps, -hz).normalize();
             let uv = Vec2::new((rx as f32 / segs as f32) * 14.0, (rz as f32 / segs as f32) * 14.0);
             v.push(Vertex { position: [x, y, z], normal: n.to_array(), uv: uv.to_array() });
@@ -514,6 +518,10 @@ pub fn make_terrain_mesh(size: f32, segs: u32) -> MeshData {
 }
 
 pub fn make_ocean_mesh(size: f32, segs: u32) -> MeshData {
+    make_ocean_mesh_with(size, segs, |x, z| get_terrain_height(x, z, false))
+}
+
+pub fn make_ocean_mesh_with(size: f32, segs: u32, height_fn: impl Fn(f32, f32) -> f32) -> MeshData {
     let mut v = Vec::new();
     let mut i = Vec::new();
     let half = size * 0.5;
@@ -524,7 +532,7 @@ pub fn make_ocean_mesh(size: f32, segs: u32) -> MeshData {
             let ux = (rx as f32 / segs as f32) * 2.0 - 1.0;
             let x = (ux * 0.34 + ux * ux * ux * 0.66) * half;
             // Encode local water depth above terrain in uv.x and radial distance in uv.y
-            let shore_depth = (-get_terrain_height(x, z, false)).max(0.0);
+            let shore_depth = (-height_fn(x, z)).max(0.0);
             let radial = x.hypot(z);
             v.push(Vertex {
                 position: [x, 0.0, z],

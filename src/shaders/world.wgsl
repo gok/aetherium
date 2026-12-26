@@ -10,6 +10,12 @@ struct FrameUniform {
     params: vec4<f32>, // x=time, y=dawn, z=fog_density, w=exposure
     pl_pos_range: array<vec4<f32>, 20>,
     pl_col_int: array<vec4<f32>, 20>,
+    biome_sky_top: vec4<f32>,
+    biome_sky_mid: vec4<f32>,
+    biome_sky_hor: vec4<f32>,
+    biome_water_deep: vec4<f32>,
+    biome_water_shallow: vec4<f32>,
+    biome_terrain_rock: vec4<f32>,
 };
 
 struct ObjectUniform {
@@ -597,13 +603,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var metallic = clamp(obj.params.x, 0.0, 1.0);
     var roughness = clamp(obj.params.y, 0.06, 1.0);
 
-    // Terrain slope-based rock cliff, sunlit turf patches, mossy bands & glossy wet tide-line basalt
+    // Terrain slope-based rock cliff, sunlit turf/sand patches, mossy bands & glossy wet tide-line basalt
+    let snow_cover = clamp(frame.biome_water_deep.w, 0.0, 1.0);
+    let wet_shore = clamp(frame.biome_water_shallow.w, 0.0, 1.0);
+    let sand_mix = clamp(frame.biome_terrain_rock.w, 0.0, 1.0);
     if (flags > 1.5 && flags < 2.5) {
         let slope = smoothstep(0.60, 0.84, n_geom.y);
         let strata = noise2(vec2<f32>(in.world_pos.x * 0.19 + in.world_pos.z * 0.17, in.world_pos.y * 1.15));
         let strata2 = noise2(vec2<f32>(in.world_pos.z * 0.42, in.world_pos.y * 2.4));
-        var rock_col = mix(vec3<f32>(0.13, 0.13, 0.12), vec3<f32>(0.34, 0.31, 0.28), strata * 0.72 + strata2 * 0.28);
-        let moss_band = smoothstep(0.54, 0.82, strata) * smoothstep(1.8, 4.0, in.world_pos.y) * smoothstep(0.28, 0.72, n_geom.y);
+        let strata_blend = strata * 0.72 + strata2 * 0.28;
+        var rock_col = mix(vec3<f32>(0.13, 0.13, 0.12), vec3<f32>(0.34, 0.31, 0.28), strata_blend);
+        let desert_rock = frame.biome_terrain_rock.rgb * (0.68 + 0.52 * strata_blend);
+        rock_col = mix(rock_col, desert_rock, sand_mix);
+        let moss_band = smoothstep(0.54, 0.82, strata) * smoothstep(1.8, 4.0, in.world_pos.y) * smoothstep(0.28, 0.72, n_geom.y) * (1.0 - sand_mix);
         rock_col = mix(rock_col, vec3<f32>(0.16, 0.25, 0.13), moss_band * 0.52);
         let grass_var = 0.84 + 0.32 * noise2(in.world_pos.xz * 0.17);
         let warm_patch = smoothstep(0.52, 0.86, noise2(in.world_pos.xz * 0.09 + vec2<f32>(7.3, -4.1)));
@@ -611,15 +623,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // Fresh winter snow blanket above wet tide line, melted near roaring Foundry hearth
         let snow_h = smoothstep(1.35, 2.35, in.world_pos.y);
         let drift_n = noise2(in.world_pos.xz * 0.14 + vec2<f32>(3.1, -5.7));
+        let sand_col = mix(vec3<f32>(0.84, 0.71, 0.48), vec3<f32>(0.95, 0.84, 0.62), drift_n);
+        turf_col = mix(turf_col, sand_col, sand_mix);
         let heat_melt = smoothstep(5.5, 10.0, length(in.world_pos.xz - vec2<f32>(-35.5, 4.0)));
         let snow_col = mix(vec3<f32>(0.76, 0.82, 0.91), vec3<f32>(0.93, 0.96, 1.00), drift_n);
-        let snow_w = snow_h * heat_melt * (0.82 + 0.18 * drift_n);
+        let snow_w = snow_h * heat_melt * (0.82 + 0.18 * drift_n) * snow_cover;
         turf_col = mix(turf_col, snow_col, snow_w);
         albedo = mix(rock_col, turf_col, slope);
         n = normalize(mix(n_geom, n_tan, 0.55));
 
-        let wet = 1.0 - smoothstep(-0.1, 1.55, in.world_pos.y);
-        let tide_gloss = 1.0 - smoothstep(-0.1, 1.3, in.world_pos.y);
+        let wet = (1.0 - smoothstep(-0.1, 1.55, in.world_pos.y)) * wet_shore;
+        let tide_gloss = (1.0 - smoothstep(-0.1, 1.3, in.world_pos.y)) * wet_shore;
         albedo = mix(albedo, rock_col * 0.34, wet * 0.88);
         roughness = mix(mix(0.90, 0.68, snow_w * slope), 0.14, tide_gloss * 0.90);
         if (dist < 20.0 && snow_w * slope > 0.35) {
@@ -659,10 +673,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     // Glossy wet harbor puddles & sea-spray sheen on low upward-facing pier wood & flagstones
-    if (in.world_pos.y < 4.5 && n_geom.y > 0.78 && flags < 0.5) {
+    if (in.world_pos.y < 4.5 && n_geom.y > 0.78 && flags < 0.5 && wet_shore > 0.01) {
         let damp_n = noise2(in.world_pos.xz * 0.28);
-        let damp_mask = smoothstep(0.60, 0.80, damp_n);
-        let puddle = smoothstep(0.72, 0.86, damp_n);
+        let damp_mask = smoothstep(0.60, 0.80, damp_n) * wet_shore;
+        let puddle = smoothstep(0.72, 0.86, damp_n) * wet_shore;
         n = normalize(mix(n, n_geom, puddle * 0.72));
         roughness = mix(roughness, 0.09, max(damp_mask * 0.55, puddle * 0.92));
         albedo *= mix(1.0, 0.80, max(damp_mask * 0.45, puddle * 0.65));
@@ -678,13 +692,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let streak = noise2(vec2<f32>((in.world_pos.x + in.world_pos.z) * 0.55, in.world_pos.y * 0.14));
         albedo *= mix(1.0, lerp_f(0.84, 1.06, streak), wall_w * 0.62);
 
-        if (metallic < 0.88) {
+        if (metallic < 0.88 && snow_cover > 0.01) {
             let up_w = smoothstep(0.62, 0.88, n_geom.y) * smoothstep(1.5, 2.4, in.world_pos.y);
             let heat_melt = smoothstep(5.5, 10.0, length(in.world_pos.xz - vec2<f32>(-35.5, 4.0)));
             let metal_repel = 1.0 - smoothstep(0.55, 0.88, metallic);
             let is_low_flat = select(0.0, 1.0, in.world_pos.y < 4.5 && n_geom.y > 0.90);
             let walkway_w = mix(0.84, 0.52 * smoothstep(0.28, 0.78, macro_w), is_low_flat);
-            let snow_cap = up_w * heat_melt * metal_repel * walkway_w;
+            let snow_cap = up_w * heat_melt * metal_repel * walkway_w * snow_cover;
             let snow_c = mix(vec3<f32>(0.78, 0.84, 0.93), vec3<f32>(0.94, 0.97, 1.0), macro_w);
             albedo = mix(albedo, snow_c, snow_cap);
             roughness = mix(roughness, 0.68, snow_cap * 0.85);

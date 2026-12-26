@@ -526,6 +526,10 @@ pub struct GameState {
     pub elapsed_sec: f32,
     pub total_time: f32,
     pub puzzle_seed: u64,
+    pub realm_id: crate::realm::RealmId,
+    pub is_daily: bool,
+    pub daily_date: Option<String>,
+    pub hints_used: usize,
     pub foundry_target: i32,
     pub foundry_valve_deltas: [[i32; 3]; 4],
     pub organ_target: [usize; 4],
@@ -628,6 +632,10 @@ impl GameState {
             elapsed_sec: 0.0,
             total_time: 0.0,
             puzzle_seed: seed,
+            realm_id: crate::realm::RealmId::ClockworkIsle,
+            is_daily: false,
+            daily_date: None,
+            hints_used: 0,
             foundry_target,
             foundry_valve_deltas,
             organ_target,
@@ -724,6 +732,56 @@ impl GameState {
             7 => "seven",
             n => return vec![format!("Target pressure: {n} bars.")],
         };
+        if self.realm_id == crate::realm::RealmId::SolarisAtoll {
+            return match idx {
+                0 => vec![
+                    "When the trade winds drop across Solaris Sun-Atoll, the lagoon lies like blown glass and the Golden Obelisk casts a razor shadow toward the northern Sun-Vault.".into(),
+                    "Before we sailed beyond the reef, we split the four keys to the Sun-Bridge across the archipelago's sandstone terraces. Walk slowly, read the cairn scrolls, and let the wind chimes answer your steps.".into(),
+                    "— The Solar Architects".into(),
+                ],
+                1 => vec![
+                    "The Tidal Sluice Cistern keeps three stone basins fed from a single lagoon conduit.".into(),
+                    format!("Balance Alpha, Beta, and Gamma alike to {bar_word} bars using the four bronze sluice wheels. Excess water spills into the oasis without harm — reset the spillway whenever you wish."),
+                ],
+                2 => vec![
+                    "Beneath the whitewashed dome on the eastern cay hang four wind-chime tubes tuned to the harbor breeze.".into(),
+                    format!(
+                        "Strike them in the old mariners' cadence: {}, then {}, then {}, closing on {}. The Courtyard Phonograph holds the same four notes in wax.",
+                        ORGAN_POETIC[self.organ_target[0]],
+                        ORGAN_POETIC[self.organ_target[1]],
+                        ORGAN_POETIC[self.organ_target[2]],
+                        ORGAN_POETIC[self.organ_target[3]],
+                    ),
+                ],
+                3 => vec![
+                    "From the Palm Cliff Lookout, peer through the brass spyglass across the sunlit bay.".into(),
+                    format!(
+                        "On the NW Heliostat Mesa, turn the Ruby Sun toward {}, the Sapphire Moon toward {}, and the Emerald Aether toward {}. When all three mirrors align, the blue vein wakes.",
+                        COMPASS_POETIC[self.astrolabe_targets[0]].1,
+                        COMPASS_POETIC[self.astrolabe_targets[1]].1,
+                        COMPASS_POETIC[self.astrolabe_targets[2]].1,
+                    ),
+                ],
+                4 => vec![
+                    "Beside the Sun-Dial Plaza stands the Tide Clock, locked to the harbor watch tapped out on the Pier's semaphore mast.".into(),
+                    format!(
+                        "Set the moon phase dial to {} and match the watch hour and quarter shown by the pier mast.",
+                        CHRONO_TIDES[self.chrono_target_tide].1
+                    ),
+                    "Once all four obelisk plinths burn, read their Roman numerals before crossing the Golden Causeway Bridge.".into(),
+                ],
+                5 => vec![
+                    "Four coastal palms blink quiet lantern pulses at the edges of the lagoon — match their count and jewel hues on the four Oasis Sun-Prisms to unseal the coffer.".into(),
+                    "— Sun-Keeper's Postscript".into(),
+                ],
+                6 => vec![
+                    "From Coral Beacon Islet, turn the Solar Fresnel Prism to sweep amber, emerald, sapphire, or crimson light across the turquoise lagoon.".into(),
+                    "Five gilded clockwork relics rest at the five corners of the atoll. Return them to awaken the Solar Sky Mortar.".into(),
+                    "— Reef Keeper's Log".into(),
+                ],
+                _ => Vec::new(),
+            };
+        }
         match idx {
             0 => vec![
                 "If you have crossed the harbor mist to find this pier silent, know that I left Aetherium by choice — three winters ago this very dusk, when the heavens paused above the North Sanctum and the Linking Engine breathed awake.".into(),
@@ -786,16 +844,33 @@ impl GameState {
     }
 
     pub fn reset(&mut self) {
+        let next_seed = runtime_entropy_seed()
+            .wrapping_add(self.puzzle_seed.rotate_left(17) ^ 0x9E37_79B9_7F4A_7C15);
+        self.reset_with(self.realm_id, next_seed, false, None);
+    }
+
+    pub fn reset_with(
+        &mut self,
+        realm_id: crate::realm::RealmId,
+        seed: u64,
+        is_daily: bool,
+        daily_date: Option<String>,
+    ) {
         let backend = self.backend_name.clone();
         let adapter = self.adapter_name.clone();
         let muted = self.muted;
-        let next_seed = runtime_entropy_seed()
-            .wrapping_add(self.puzzle_seed.rotate_left(17) ^ 0x9E37_79B9_7F4A_7C15);
-        *self = Self::with_seed(next_seed);
+        let gp_conn = self.gamepad_connected;
+        let settings = self.settings;
+        *self = Self::with_seed(seed);
         self.started = true;
+        self.realm_id = realm_id;
+        self.is_daily = is_daily;
+        self.daily_date = daily_date;
         self.backend_name = backend;
         self.adapter_name = adapter;
         self.muted = muted;
+        self.gamepad_connected = gp_conn;
+        self.settings = settings;
     }
 
     pub fn show_toast(&mut self, msg: impl Into<String>, duration: f32) {
@@ -908,8 +983,11 @@ impl GameState {
             vals.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
         };
         format!(
-            "v=1\nseed={}\nsolved={}\npages={}\nrelics={}\ncylinders={}\nvalves={}\norgan={}\nastro={}\nchrono={},{},{}\nvault={}\nyule={}\nyule_pat={}\nlh_tint={}\nweather={}\ntimbre={}\ntrain={}\nsens={:.3}\ninvy={}\nmvol={:.3}\nmusvol={:.3}\nambvol={:.3}\nelapsed={:.2}\n",
+            "v=1\nseed={}\nrealm={}\ndaily={}\nhints={}\nsolved={}\npages={}\nrelics={}\ncylinders={}\nvalves={}\norgan={}\nastro={}\nchrono={},{},{}\nvault={}\nyule={}\nyule_pat={}\nlh_tint={}\nweather={}\ntimbre={}\ntrain={}\nsens={:.3}\ninvy={}\nmvol={:.3}\nmusvol={:.3}\nambvol={:.3}\nelapsed={:.2}\n",
             self.puzzle_seed,
+            self.realm_id.id_str(),
+            u8::from(self.is_daily),
+            self.hints_used,
             solved,
             bool_mask(&self.collected_pages),
             bool_mask(&self.collected_relics),
@@ -955,6 +1033,19 @@ impl GameState {
         };
         for (k, v) in pairs {
             match k {
+                "realm" => {
+                    if let Some(rid) = crate::realm::RealmId::parse(v) {
+                        st.realm_id = rid;
+                    }
+                }
+                "daily" => {
+                    st.is_daily = v == "1" || v == "true";
+                }
+                "hints" => {
+                    if let Ok(n) = v.parse::<usize>() {
+                        st.hints_used = n;
+                    }
+                }
                 "solved" => {
                     if let Ok(m) = v.parse::<u32>() {
                         st.foundry_solved = (m & (1 << 0)) != 0;

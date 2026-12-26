@@ -845,6 +845,7 @@ impl WorldScene {
         } else {
             0.0
         };
+        let atm = crate::realm::BiomeAtmosphere::clockwork_winter(dawn);
         let frame = FrameUniform {
             view_proj: view_proj.to_cols_array_2d(),
             light_view_proj: light_view_proj.to_cols_array_2d(),
@@ -857,6 +858,12 @@ impl WorldScene {
             params: [t, dawn, state.weather.fog_density(), 1.06],
             pl_pos_range: pl_pos,
             pl_col_int: pl_col,
+            biome_sky_top: atm.sky_top,
+            biome_sky_mid: atm.sky_mid,
+            biome_sky_hor: atm.sky_hor,
+            biome_water_deep: atm.water_deep,
+            biome_water_shallow: atm.water_shallow,
+            biome_terrain_rock: atm.terrain_rock,
         };
 
         let mut draws = Vec::with_capacity(640);

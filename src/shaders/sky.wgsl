@@ -10,6 +10,12 @@ struct FrameUniform {
     params: vec4<f32>, // x=time, y=dawn, z=fog_density, w=exposure
     pl_pos_range: array<vec4<f32>, 20>,
     pl_col_int: array<vec4<f32>, 20>,
+    biome_sky_top: vec4<f32>,       // rgb = zenith, w = star_density
+    biome_sky_mid: vec4<f32>,       // rgb = mid sky, w = cloud_cover
+    biome_sky_hor: vec4<f32>,       // rgb = horizon, w = aurora_enabled
+    biome_water_deep: vec4<f32>,    // rgb = deep water, w = snow_cover
+    biome_water_shallow: vec4<f32>, // rgb = shallow water, w = wet_shore
+    biome_terrain_rock: vec4<f32>,  // rgb = cliff rock tint, w = sand_tint_mix
 };
 
 @group(0) @binding(0) var<uniform> frame: FrameUniform;
@@ -83,25 +89,29 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let dawn = frame.params.y;
     let t = frame.params.x;
 
-    let top = mix(vec3<f32>(0.025, 0.06, 0.16), vec3<f32>(0.16, 0.38, 0.72), dawn);
-    let mid = mix(vec3<f32>(0.16, 0.21, 0.38), vec3<f32>(0.76, 0.50, 0.42), dawn);
-    let hor = mix(vec3<f32>(0.98, 0.56, 0.28), vec3<f32>(1.32, 0.90, 0.50), dawn);
+    let star_density = clamp(frame.biome_sky_top.w, 0.0, 2.0);
+    let cloud_cover = clamp(frame.biome_sky_mid.w, 0.0, 1.5);
+    let aurora_enabled = clamp(frame.biome_sky_hor.w, 0.0, 1.0);
+
+    let top = frame.biome_sky_top.rgb;
+    let mid = frame.biome_sky_mid.rgb;
+    let hor = frame.biome_sky_hor.rgb;
 
     var col = mix(hor, mid, smoothstep(0.0, 0.26, h));
     col = mix(col, top, smoothstep(0.22, 0.82, h));
 
     // Faint Milky Way nebula ribbon arcing across upper twilight sky
-    if (h > 0.12) {
+    if (h > 0.12 && star_density > 0.02) {
         let band_coord = dir.x * 0.68 + dir.z * 0.73;
         let mw_band = exp(-band_coord * band_coord * 14.0) * smoothstep(0.12, 0.58, h);
         let mw_n = fbm3(dir.xz * 4.5 + vec2<f32>(2.1, -3.4));
-        col += vec3<f32>(0.12, 0.14, 0.24) * mw_band * smoothstep(0.32, 0.82, mw_n) * (1.0 - dawn * 0.9);
+        col += vec3<f32>(0.12, 0.14, 0.24) * mw_band * smoothstep(0.32, 0.82, mw_n) * (1.0 - dawn * 0.9) * min(star_density, 1.5);
     }
 
     // Vivid undulating northern Yule Aurora veil (responds to solved conduits & active Solstice pattern!)
     let aurora_boost = clamp(frame.fog_color.w, 0.0, 1.0);
     let yule_mode = frame.sky_color.w;
-    if (h > 0.10 && dawn < 0.99) {
+    if (h > 0.10 && dawn < 0.99 && aurora_enabled > 0.01) {
         let north_w = smoothstep(-0.32, 0.68, -dir.z);
         let au_x = dir.x / (h + 0.32);
         let w1 = fbm3(vec2<f32>(au_x * 1.45 + t * 0.032, h * 2.2 - t * 0.018));
@@ -148,12 +158,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 au_col = mix(au_col, vec3<f32>(1.0, 0.80, 0.28), smoothstep(0.55, 0.92, w1) * 0.55) * beat;
             }
         }
-        col += au_col * curtain * alt_fade * north_w * (0.36 + 0.30 * aurora_boost) * (1.0 - dawn * 0.82);
+        col += au_col * curtain * alt_fade * north_w * (0.36 + 0.30 * aurora_boost) * (1.0 - dawn * 0.82) * aurora_enabled;
     }
 
     // Occasional shooting star streaking across upper sky every 11s
     let m_cycle = t - floor(t / 11.0) * 11.0;
-    if (h > 0.25 && m_cycle < 0.85 && dawn < 0.9) {
+    if (h > 0.25 && m_cycle < 0.85 && dawn < 0.9 && star_density > 0.05) {
         let m_idx = floor(t / 11.0);
         let mp = m_cycle / 0.85;
         let qx = (hash21(vec2<f32>(m_idx, 3.1)) - 0.5) * 1.2;
@@ -167,18 +177,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let proj = clamp(dot(p_sky - tail, seg) / max(dot(seg, seg), 0.0001), 0.0, 1.0);
         let d_line = length(p_sky - (tail + seg * proj));
         let streak = exp(-d_line * 260.0) * pow(proj, 2.2) * sin(mp * 3.14159265);
-        col += vec3<f32>(1.15, 1.02, 0.82) * streak * 1.35 * (1.0 - dawn);
+        col += vec3<f32>(1.15, 1.02, 0.82) * streak * 1.35 * (1.0 - dawn) * min(star_density, 1.2);
     }
 
-    // Sunset / dawn solar corona disk
-    let sun_dir = normalize(vec3<f32>(-0.75, mix(0.16, 0.36, dawn), -0.35));
+    // Sunset / dawn solar corona disk (driven by frame.sun_dir)
+    let sun_dir = normalize(frame.sun_dir.xyz);
     let sun_amt = max(dot(dir, sun_dir), 0.0);
     col += mix(vec3<f32>(1.15, 0.58, 0.26), vec3<f32>(1.25, 0.88, 0.46), dawn) * pow(sun_amt, 7.0) * 0.52;
     col += vec3<f32>(2.1, 1.5, 0.95) * pow(sun_amt, 280.0) * 1.45;
 
     // Smooth circular pinpoint stars across 2 density layers (no square pixel stars!)
-    if (h > 0.10) {
-        let vis = smoothstep(0.10, 0.44, h) * (1.0 - dawn * 0.84);
+    if (h > 0.10 && star_density > 0.02) {
+        let vis = smoothstep(0.10, 0.44, h) * (1.0 - dawn * 0.84) * star_density;
         // Layer 1: bright primary stars
         let p1 = dir.xz / (h + 0.28) * 62.0;
         let id1 = floor(p1);
@@ -212,19 +222,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let m_cut_dir = normalize(moon_dir + vec3<f32>(0.028, 0.018, 0.0));
     let m_cut = smoothstep(0.9978, 0.9984, dot(dir, m_cut_dir));
     let crescent = clamp(m_outer - m_cut, 0.0, 1.0);
-    col = mix(col, vec3<f32>(1.08, 1.04, 0.92), crescent * (1.0 - dawn * 0.88));
-    col += vec3<f32>(0.20, 0.28, 0.44) * pow(max(m_dot, 0.0), 120.0) * 0.22 * (1.0 - dawn * 0.8);
+    col = mix(col, vec3<f32>(1.08, 1.04, 0.92), crescent * (1.0 - dawn * 0.88) * clamp(star_density, 0.0, 1.0));
+    col += vec3<f32>(0.20, 0.28, 0.44) * pow(max(m_dot, 0.0), 120.0) * 0.22 * (1.0 - dawn * 0.8) * clamp(star_density, 0.0, 1.0);
 
     // Upper wispy cirrus clouds
-    if (h > 0.08) {
+    if (h > 0.08 && cloud_cover > 0.01) {
         let cu = dir.xz / (h + 0.28) * 2.6 + vec2<f32>(t * 0.006, -t * 0.003);
         let cir = smoothstep(0.56, 0.88, fbm3(cu * vec2<f32>(1.8, 0.75))) * smoothstep(0.08, 0.3, h);
         let cir_col = mix(vec3<f32>(0.42, 0.38, 0.56), vec3<f32>(1.1, 0.78, 0.56), pow(sun_amt, 2.0) * 0.65);
-        col = mix(col, cir_col, cir * 0.34);
+        col = mix(col, cir_col, clamp(cir * 0.34 * cloud_cover, 0.0, 1.0));
     }
 
     // Lower volumetric-lit 5-octave billowy drifting cumulus twilight clouds with silver-lining scattering
-    if (h > 0.02) {
+    if (h > 0.02 && cloud_cover > 0.01) {
         let cuv = dir.xz / (h + 0.19) * 1.42 + vec2<f32>(t * 0.012, t * 0.004);
         let d1 = fbm5(cuv);
         let d2 = fbm3(cuv + sun_dir.xz * 0.16);
@@ -236,7 +246,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let cloud_lit = mix(vec3<f32>(1.30, 0.72, 0.38), vec3<f32>(1.52, 1.15, 0.78), dawn);
         var cloud_col = mix(cloud_dark, cloud_lit, light_edge * (0.34 + 0.66 * pow(sun_amt, 1.5)));
         cloud_col += vec3<f32>(1.35, 0.88, 0.52) * silver;
-        col = mix(col, cloud_col, cloud_mask * 0.84);
+        col = mix(col, cloud_col, clamp(cloud_mask * 0.84 * cloud_cover, 0.0, 1.0));
     }
 
     // Smooth atmospheric horizon haze tying sky & ocean seamlessly

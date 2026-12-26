@@ -23,6 +23,12 @@ pub struct FrameUniform {
     pub params: [f32; 4], // x=time, y=dawn, z=fog_density, w=exposure
     pub pl_pos_range: [[f32; 4]; 20],
     pub pl_col_int: [[f32; 4]; 20],
+    pub biome_sky_top: [f32; 4],       // rgb = zenith, w = star_density (0=day, 1=twilight, 2=space)
+    pub biome_sky_mid: [f32; 4],       // rgb = mid sky, w = cloud_cover
+    pub biome_sky_hor: [f32; 4],       // rgb = horizon, w = aurora_enabled (0=off, 1=on)
+    pub biome_water_deep: [f32; 4],    // rgb = deep water, w = snow_cover (0=none, 1=winter)
+    pub biome_water_shallow: [f32; 4], // rgb = shallow water, w = wet_shore
+    pub biome_terrain_rock: [f32; 4],  // rgb = cliff rock tint, w = sand_tint_mix (0=winter turf, 1=desert sand)
 }
 
 #[repr(C)]
@@ -1754,6 +1760,10 @@ impl Renderer {
                 h,
             );
         }
+    }
+
+    pub fn replace_mesh(&mut self, id: MeshId, data: &MeshData) {
+        self.meshes[id as usize] = upload_mesh(&self.device, data);
     }
 
     pub fn update_texture(&self, id: TexId, width: u32, height: u32, rgba: &[u8]) {

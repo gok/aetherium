@@ -10,6 +10,12 @@ struct FrameUniform {
     params: vec4<f32>,
     pl_pos_range: array<vec4<f32>, 20>,
     pl_col_int: array<vec4<f32>, 20>,
+    biome_sky_top: vec4<f32>,
+    biome_sky_mid: vec4<f32>,
+    biome_sky_hor: vec4<f32>,
+    biome_water_deep: vec4<f32>,
+    biome_water_shallow: vec4<f32>,
+    biome_terrain_rock: vec4<f32>,
 };
 
 struct ObjectUniform {

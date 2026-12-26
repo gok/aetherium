@@ -1,11 +1,12 @@
 use egui::{Align2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Stroke, Vec2};
 
+use crate::daily::{format_share_card, DailyChallenge, DailyStats};
+use crate::realm::{Realm, RealmId, RealmMapSpec};
 use crate::scene::Interactable;
 use crate::state::{
     ActiveModal, Daguerreotype, GameState, JournalTab, RideState, CHRONO_QUARTERS, JOURNAL_PAGES,
-    LIGHTHOUSE_TINTS, RELIC_META, YULE_PATTERNS,
+    LIGHTHOUSE_TINTS, YULE_PATTERNS,
 };
-use crate::world::get_region_name;
 
 const BRASS_LIGHT: Color32 = Color32::from_rgb(240, 207, 133);
 const BRASS_MID: Color32 = Color32::from_rgb(198, 150, 68);
@@ -21,6 +22,9 @@ const VIOLET: Color32 = Color32::from_rgb(194, 124, 255);
 pub struct UiActions {
     pub continue_clicked: bool,
     pub start_clicked: bool,
+    pub start_daily: bool,
+    pub select_realm: Option<RealmId>,
+    pub copy_share_card: bool,
     pub restart_clicked: bool,
     pub toggle_mute: bool,
     pub toggle_lantern: bool,
@@ -66,6 +70,9 @@ fn legend_row(ui: &mut egui::Ui, color: Color32, text: &str) {
 pub fn draw_ui(
     ctx: &egui::Context,
     state: &mut GameState,
+    realm: &dyn Realm,
+    daily: &DailyChallenge,
+    daily_stats: &DailyStats,
     player_pos: glam::Vec3,
     player_yaw: f32,
     hovered: Option<&Interactable>,
@@ -82,7 +89,7 @@ pub fn draw_ui(
     ctx.set_style(style);
 
     if !state.started {
-        draw_title_overlay(ctx, state, &mut actions);
+        draw_title_overlay(ctx, state, daily, daily_stats, &mut actions);
         return actions;
     }
 
@@ -151,7 +158,7 @@ pub fn draw_ui(
         return actions;
     }
 
-    draw_hud(ctx, state, player_pos, player_yaw, hovered, mouse_locked, touch_mode, touch_move, &mut actions);
+    draw_hud(ctx, state, realm, player_pos, player_yaw, hovered, mouse_locked, touch_mode, touch_move, &mut actions);
 
     // Scenic Ride status pill
     if matches!(state.modal, ActiveModal::None) && !matches!(state.ride, RideState::Walking) {
@@ -185,30 +192,36 @@ pub fn draw_ui(
 
     match state.modal {
         ActiveModal::None => {}
-        ActiveModal::Journal { tab } => draw_journal_modal(ctx, state, tab, player_pos, player_yaw, &mut actions),
+        ActiveModal::Journal { tab } => draw_journal_modal(ctx, state, realm, tab, player_pos, player_yaw, &mut actions),
         ActiveModal::Spyglass => draw_spyglass_modal(ctx, state, &mut actions),
         ActiveModal::Telegraph => draw_telegraph_modal(ctx, state, &mut actions),
         ActiveModal::Help => draw_help_modal(ctx, state, touch_mode, &mut actions),
         ActiveModal::Settings => draw_settings_modal(ctx, state, &mut actions),
-        ActiveModal::Victory => draw_victory_modal(ctx, state, &mut actions),
+        ActiveModal::Victory => draw_victory_modal(ctx, state, daily, &mut actions),
     }
 
     actions
 }
 
-fn draw_title_overlay(ctx: &egui::Context, state: &GameState, actions: &mut UiActions) {
+fn draw_title_overlay(
+    ctx: &egui::Context,
+    state: &GameState,
+    daily: &DailyChallenge,
+    daily_stats: &DailyStats,
+    actions: &mut UiActions,
+) {
     let screen = ctx.screen_rect();
     let (sw, sh) = (screen.width(), screen.height());
     let compact = sw < 640.0 || sh < 520.0;
     let margin_x = if compact { 20 } else { 44 };
-    let margin_y = if compact { 18 } else { 34 };
-    let max_w = (sw - margin_x as f32 * 2.0 - 24.0).clamp(210.0, 520.0);
+    let margin_y = if compact { 18 } else { 30 };
+    let max_w = (sw - margin_x as f32 * 2.0 - 24.0).clamp(210.0, 540.0);
 
     egui::Area::new("title_overlay".into())
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .show(ctx, |ui| {
             Frame::new()
-                .fill(Color32::from_rgba_premultiplied(20, 12, 8, 228))
+                .fill(Color32::from_rgba_premultiplied(20, 12, 8, 224))
                 .stroke(Stroke::new(2.0_f32, BRASS_MID))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::symmetric(margin_x, margin_y))
@@ -218,50 +231,96 @@ fn draw_title_overlay(ctx: &egui::Context, state: &GameState, actions: &mut UiAc
                         .max_height((sh - margin_y as f32 * 2.0 - 24.0).max(180.0))
                         .show(ui, |ui| {
                             ui.vertical_centered(|ui| {
-                                paint_diamond_star(ui, if compact { 24.0 } else { 30.0 }, AMBER);
+                                paint_diamond_star(ui, if compact { 22.0 } else { 28.0 }, AMBER);
                                 ui.add_space(if compact { 2.0 } else { 4.0 });
-                                ui.label(RichText::new("A MECHANICAL EXPLORATION").size(if compact { 10.5 } else { 12.0 }).color(BRASS_MID).strong());
-                                ui.add_space(if compact { 3.0 } else { 6.0 });
-                                ui.label(RichText::new("AETHERIUM").size(if compact { 32.0 } else { 46.0 }).color(BRASS_LIGHT).strong());
-                                ui.label(RichText::new("The Clockwork Isle").size(if compact { 15.0 } else { 18.0 }).italics().color(PARCHMENT));
-                                ui.add_space(4.0);
-                                ui.label(RichText::new("A Steampunk Winter's Tale · Yule Edition").size(if compact { 11.5 } else { 12.5 }).color(Color32::from_rgb(174, 214, 240)));
-                                ui.add_space(if compact { 10.0 } else { 16.0 });
+                                ui.label(RichText::new("DAILY ESCAPIST ARCHITECTURE").size(if compact { 10.0 } else { 11.5 }).color(BRASS_MID).strong());
+                                ui.add_space(if compact { 2.0 } else { 4.0 });
+                                ui.label(RichText::new("AETHERIUM").size(if compact { 32.0 } else { 44.0 }).color(BRASS_LIGHT).strong());
+                                ui.label(RichText::new(state.realm_id.title()).size(if compact { 15.0 } else { 19.0 }).italics().color(PARCHMENT));
+                                ui.add_space(3.0);
+                                ui.label(RichText::new(state.realm_id.subtitle()).size(if compact { 11.0 } else { 12.5 }).color(Color32::from_rgb(174, 214, 240)));
+                                ui.add_space(10.0);
+                                // Realm selector pills (live-swaps the 3D orbiting background!)
+                                ui.horizontal_wrapped(|ui| {
+                                    for rid in RealmId::ALL {
+                                        let active = state.realm_id == rid;
+                                        let lbl = rid.title();
+                                        let pill = egui::Button::new(
+                                            RichText::new(lbl)
+                                                .size(if compact { 11.0 } else { 12.0 })
+                                                .strong()
+                                                .color(if active { INK } else { BRASS_LIGHT }),
+                                        )
+                                        .fill(if active { BRASS_LIGHT } else { Color32::from_rgba_premultiplied(36, 22, 14, 220) })
+                                        .stroke(Stroke::new(1.2_f32, if active { AMBER } else { BRASS_MID }))
+                                        .corner_radius(CornerRadius::same(14));
+                                        if ui.add(pill).clicked() && !active {
+                                            actions.select_realm = Some(rid);
+                                        }
+                                    }
+                                });
+                                ui.add_space(if compact { 8.0 } else { 12.0 });
                                 ui.label(
-                                    RichText::new("Three winters ago, Master Artificer Aldous Vance vanished into the twilight, leaving the Clockwork Isle suspended at the edge of dusk. Walk its silent piers, study its forgotten instruments, and uncover what still sleeps beneath the copper spires.")
-                                        .size(if compact { 12.5 } else { 14.0 })
+                                    RichText::new(state.realm_id.tagline())
+                                        .size(if compact { 12.0 } else { 13.5 })
                                         .color(Color32::from_rgb(220, 204, 170)),
                                 );
-                                ui.add_space(if compact { 14.0 } else { 22.0 });
-                                if state.has_saved_game {
-                                    let cont_btn = egui::Button::new(RichText::new("CONTINUE EXPEDITION").size(if compact { 14.5 } else { 16.0 }).strong().color(INK))
-                                        .fill(BRASS_LIGHT)
-                                        .stroke(Stroke::new(2.0_f32, AMBER))
-                                        .min_size(Vec2::new((max_w - 16.0).min(260.0), 44.0))
-                                        .corner_radius(CornerRadius::same(4));
-                                    if ui.add(cont_btn).clicked() {
-                                        actions.continue_clicked = true;
+                                ui.add_space(if compact { 12.0 } else { 16.0 });
+                                let daily_lbl = format!(
+                                    "DAILY #{:03} — {}",
+                                    daily.day_number,
+                                    daily.realm_id.title().to_uppercase()
+                                );
+                                let daily_btn = egui::Button::new(
+                                    RichText::new(daily_lbl)
+                                        .size(if compact { 12.5 } else { 14.5 })
+                                        .strong()
+                                        .color(INK),
+                                )
+                                .fill(BRASS_LIGHT)
+                                .stroke(Stroke::new(2.0_f32, AMBER))
+                                .min_size(Vec2::new((max_w - 16.0).min(300.0), 42.0))
+                                .corner_radius(CornerRadius::same(4));
+                                if ui.add(daily_btn).clicked() {
+                                    actions.start_daily = true;
+                                }
+                                if daily_stats.streak > 0 || daily_stats.completed_count > 0 {
+                                    ui.add_space(4.0);
+                                    let best_str = daily_stats
+                                        .best_secs
+                                        .map(|s| format!(" · Best {:02}:{:02}", s / 60, s % 60))
+                                        .unwrap_or_default();
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Streak: {} day(s) · Solved: {}{}",
+                                            daily_stats.streak, daily_stats.completed_count, best_str
+                                        ))
+                                        .size(11.0)
+                                        .color(AMBER),
+                                    );
+                                }
+                                ui.add_space(8.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    if state.has_saved_game {
+                                        let cont_btn = egui::Button::new(RichText::new("CONTINUE SAVED").size(12.0).color(BRASS_LIGHT))
+                                            .fill(Color32::from_rgba_premultiplied(36, 22, 14, 220))
+                                            .stroke(Stroke::new(1.2_f32, BRASS_MID))
+                                            .min_size(Vec2::new(136.0, 34.0))
+                                            .corner_radius(CornerRadius::same(4));
+                                        if ui.add(cont_btn).clicked() {
+                                            actions.continue_clicked = true;
+                                        }
                                     }
-                                    ui.add_space(8.0);
-                                    let new_btn = egui::Button::new(RichText::new("NEW EXPEDITION (FRESH SEED)").size(if compact { 11.5 } else { 12.5 }).color(BRASS_LIGHT))
+                                    let new_btn = egui::Button::new(RichText::new("FREE PLAY (FRESH SEED)").size(12.0).color(BRASS_LIGHT))
                                         .fill(Color32::from_rgba_premultiplied(36, 22, 14, 220))
                                         .stroke(Stroke::new(1.2_f32, BRASS_MID))
-                                        .min_size(Vec2::new((max_w - 16.0).min(260.0), 34.0))
+                                        .min_size(Vec2::new(172.0, 34.0))
                                         .corner_radius(CornerRadius::same(4));
                                     if ui.add(new_btn).clicked() {
                                         actions.start_clicked = true;
                                     }
-                                } else {
-                                    let btn = egui::Button::new(RichText::new("BEGIN EXPEDITION").size(if compact { 14.5 } else { 16.0 }).strong().color(INK))
-                                        .fill(BRASS_LIGHT)
-                                        .stroke(Stroke::new(2.0_f32, AMBER))
-                                        .min_size(Vec2::new((max_w - 16.0).min(230.0), 44.0))
-                                        .corner_radius(CornerRadius::same(4));
-                                    if ui.add(btn).clicked() {
-                                        actions.start_clicked = true;
-                                    }
-                                }
-                                ui.add_space(if compact { 10.0 } else { 16.0 });
+                                });
+                                ui.add_space(if compact { 8.0 } else { 12.0 });
                                 ui.label(
                                     RichText::new(format!("Rust · wgpu · WGSL  |  Backend: {}", gpu_label(state)))
                                         .size(if compact { 10.0 } else { 11.0 })
@@ -277,6 +336,7 @@ fn draw_title_overlay(ctx: &egui::Context, state: &GameState, actions: &mut UiAc
 fn draw_hud(
     ctx: &egui::Context,
     state: &mut GameState,
+    realm: &dyn Realm,
     player_pos: glam::Vec3,
     player_yaw: f32,
     hovered: Option<&Interactable>,
@@ -305,7 +365,7 @@ fn draw_hud(
                     ui.horizontal(|ui| {
                         paint_diamond_star(ui, if compact { 10.0 } else { 13.0 }, AMBER);
                         ui.label(
-                            RichText::new(get_region_name(player_pos.x, player_pos.z).to_uppercase())
+                            RichText::new(realm.region_name(player_pos.x, player_pos.z).to_uppercase())
                                 .size(if compact { 11.0 } else { 14.0 })
                                 .strong()
                                 .color(BRASS_LIGHT),
@@ -313,17 +373,18 @@ fn draw_hud(
                     });
                 });
             ui.add_space(5.0);
+            let clabels = realm.conduit_labels();
             ui.horizontal(|ui| {
                 if compact {
-                    conduit_pill_compact(ui, "S", AMBER, state.foundry_solved);
-                    conduit_pill_compact(ui, "H", EMERALD, state.conservatory_solved);
-                    conduit_pill_compact(ui, "C", SAPPHIRE, state.observatory_solved);
-                    conduit_pill_compact(ui, "T", VIOLET, state.chrono_solved);
+                    conduit_pill_compact(ui, &clabels[0][..1], AMBER, state.foundry_solved);
+                    conduit_pill_compact(ui, &clabels[1][..1], EMERALD, state.conservatory_solved);
+                    conduit_pill_compact(ui, &clabels[2][..1], SAPPHIRE, state.observatory_solved);
+                    conduit_pill_compact(ui, &clabels[3][..1], VIOLET, state.chrono_solved);
                 } else {
-                    conduit_pill(ui, "STEAM", AMBER, state.foundry_solved);
-                    conduit_pill(ui, "HARMONIC", EMERALD, state.conservatory_solved);
-                    conduit_pill(ui, "CELESTIAL", SAPPHIRE, state.observatory_solved);
-                    conduit_pill(ui, "CHRONO", VIOLET, state.chrono_solved);
+                    conduit_pill(ui, clabels[0], AMBER, state.foundry_solved);
+                    conduit_pill(ui, clabels[1], EMERALD, state.conservatory_solved);
+                    conduit_pill(ui, clabels[2], SAPPHIRE, state.observatory_solved);
+                    conduit_pill(ui, clabels[3], VIOLET, state.chrono_solved);
                 }
             });
         });
@@ -712,6 +773,7 @@ fn conduit_pill(ui: &mut egui::Ui, label: &str, color: Color32, lit: bool) {
 fn draw_journal_modal(
     ctx: &egui::Context,
     state: &mut GameState,
+    realm: &dyn Realm,
     tab: JournalTab,
     player_pos: glam::Vec3,
     player_yaw: f32,
@@ -783,14 +845,13 @@ fn draw_journal_modal(
 
             match tab {
                 JournalTab::Map => {
+                    let map_spec = realm.map_spec(state);
                     let draw_survey = |ui: &mut egui::Ui| {
-                        ui.label(RichText::new("ISLE SURVEY").size(16.0).strong().color(BRASS_LIGHT));
+                        ui.label(RichText::new(format!("{} SURVEY", realm.id().title().to_uppercase())).size(15.0).strong().color(BRASS_LIGHT));
                         ui.add_space(6.0);
-                        legend_row(ui, AMBER, "West: Boiler Foundry");
-                        legend_row(ui, EMERALD, "East: Resonance Conservatory");
-                        legend_row(ui, SAPPHIRE, "NW: Celestial Observatory");
-                        legend_row(ui, PARCHMENT, "NE: Artificer's Lookout");
-                        legend_row(ui, BRASS_LIGHT, "North: Chrono-Vault Sanctum");
+                        for &(col, text) in &map_spec.legend {
+                            legend_row(ui, Color32::from_rgb(col[0], col[1], col[2]), text);
+                        }
                         ui.add_space(12.0);
                         ui.label(format!("Conduits Restored: {} / 4", state.conduits_lit_count()));
                         ui.label(format!("Drawbridge: {}", if state.bridge_lowered { "Lowered & Passable" } else { "Raised" }));
@@ -801,7 +862,7 @@ fn draw_journal_modal(
                         ui.label(RichText::new(format!("Clockwork Relics: {} / 5", state.relics_found_count())).color(if state.relics_found_count() == 5 { AMBER } else { PARCHMENT }));
                         ui.label(format!("Wax Cylinders: {} / 4", state.cylinders_found_count()));
                         ui.label(format!("Weather: {}", state.weather.name()));
-                        ui.label(format!("Lighthouse Lens: {}", LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].0));
+                        ui.label(format!("Beacon Lens: {}", LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].0));
                         if state.yule_solved {
                             ui.add_space(6.0);
                             ui.label(RichText::new("★ Solstice Keepsake Discovered").size(12.5).color(AMBER).strong());
@@ -810,16 +871,22 @@ fn draw_journal_modal(
                         ui.add_space(8.0);
                         ui.label(RichText::new(format!("Almanac Seed: #{}", state.seed_code())).size(12.0).color(BRASS_MID));
                         ui.add_space(8.0);
-                        if ui.button(RichText::new("New Expedition (Fresh Seed)").size(11.5).color(BRASS_LIGHT)).clicked() {
-                            actions.restart_clicked = true;
-                        }
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(RichText::new("Fresh Seed").size(11.5).color(BRASS_LIGHT)).clicked() {
+                                actions.restart_clicked = true;
+                            }
+                            let other = state.realm_id.next();
+                            if ui.button(RichText::new(format!("Travel: {}", other.title())).size(11.5).color(AMBER)).clicked() {
+                                actions.select_realm = Some(other);
+                            }
+                        });
                     };
                     if compact {
                         egui::ScrollArea::vertical().max_height((modal_h - 76.0).max(160.0)).show(ui, |ui| {
                             let map_sz = (modal_w - 36.0).clamp(180.0, 250.0);
                             ui.vertical_centered(|ui| {
                                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(map_sz), egui::Sense::hover());
-                                draw_island_map_painter(ui.painter(), rect, state, player_pos, player_yaw);
+                                draw_realm_map_painter(ui.painter(), rect, &map_spec, player_pos, player_yaw);
                             });
                             ui.add_space(10.0);
                             ui.vertical(draw_survey);
@@ -827,7 +894,7 @@ fn draw_journal_modal(
                     } else {
                         ui.horizontal(|ui| {
                             let (rect, _) = ui.allocate_exact_size(Vec2::new(360.0, 360.0), egui::Sense::hover());
-                            draw_island_map_painter(ui.painter(), rect, state, player_pos, player_yaw);
+                            draw_realm_map_painter(ui.painter(), rect, &map_spec, player_pos, player_yaw);
                             ui.add_space(16.0);
                             ui.vertical(draw_survey);
                         });
@@ -1007,66 +1074,55 @@ fn draw_daguerreotype_card(ui: &mut egui::Ui, plate: &Daguerreotype, card_w: f32
         });
 }
 
-fn draw_island_map_painter(
+fn draw_realm_map_painter(
     painter: &egui::Painter,
     rect: Rect,
-    state: &GameState,
+    spec: &RealmMapSpec,
     player_pos: glam::Vec3,
     player_yaw: f32,
 ) {
-    painter.rect_filled(rect, 6.0, Color32::from_rgb(20, 36, 52));
+    let wbg = spec.water_bg;
+    painter.rect_filled(rect, 6.0, Color32::from_rgb(wbg[0], wbg[1], wbg[2]));
     painter.rect_stroke(rect, 6.0, Stroke::new(2.0_f32, BRASS_MID), egui::StrokeKind::Inside);
 
+    let span_x = (spec.bounds_max[0] - spec.bounds_min[0]).max(1.0);
+    let span_z = (spec.bounds_max[1] - spec.bounds_min[1]).max(1.0);
     let to_pt = |x: f32, z: f32| -> Pos2 {
-        let nx = (x + 48.0) / 96.0;
-        let nz = (z + 56.0) / 100.0;
+        let nx = (x - spec.bounds_min[0]) / span_x;
+        let nz = (z - spec.bounds_min[1]) / span_z;
         Pos2::new(rect.left() + nx * rect.width(), rect.top() + nz * rect.height())
     };
 
-    let stone = Color32::from_rgb(122, 114, 98);
-    painter.line_segment([to_pt(-32.0, 4.0), to_pt(32.0, 4.0)], Stroke::new(14.0_f32, stone));
-    painter.line_segment([to_pt(0.0, 36.0), to_pt(0.0, 0.0)], Stroke::new(14.0_f32, stone));
-    painter.line_segment([to_pt(0.0, 0.0), to_pt(-22.0, -22.0)], Stroke::new(12.0_f32, stone));
-    painter.line_segment([to_pt(0.0, 0.0), to_pt(20.0, -20.0)], Stroke::new(11.0_f32, stone));
-    painter.line_segment([to_pt(2.5, 27.5), to_pt(14.2, 27.5)], Stroke::new(8.0_f32, stone));
-    painter.line_segment([to_pt(15.4, 29.8), to_pt(20.8, 35.8)], Stroke::new(5.0_f32, Color32::from_rgb(84, 118, 118)));
-    painter.line_segment(
-        [to_pt(0.0, -13.0), to_pt(0.0, -34.0)],
-        Stroke::new(10.0_f32, if state.bridge_lowered { BRASS_MID } else { Color32::from_rgba_unmultiplied(80, 90, 100, 90) }),
-    );
-
-    painter.line_segment([to_pt(-32.0, 4.0), to_pt(0.0, 0.0)], Stroke::new(if state.foundry_solved { 4.0_f32 } else { 2.0_f32 }, if state.foundry_solved { AMBER } else { Color32::from_rgb(88, 60, 38) }));
-    painter.line_segment([to_pt(32.0, 4.0), to_pt(0.0, 0.0)], Stroke::new(if state.conservatory_solved { 4.0_f32 } else { 2.0_f32 }, if state.conservatory_solved { EMERALD } else { Color32::from_rgb(42, 82, 68) }));
-    painter.line_segment([to_pt(-22.0, -22.0), to_pt(0.0, 0.0)], Stroke::new(if state.observatory_solved { 4.0_f32 } else { 2.0_f32 }, if state.observatory_solved { SAPPHIRE } else { Color32::from_rgb(46, 68, 98) }));
-
-    let grass = Color32::from_rgb(86, 98, 66);
-    for (cx, cz, r, dot_col, lit, lbl) in [
-        (0.0, 0.0, 34.0, BRASS_LIGHT, true, "Plaza"),
-        (-32.0, 4.0, 26.0, AMBER, state.foundry_solved, "Foundry"),
-        (32.0, 4.0, 26.0, EMERALD, state.conservatory_solved, "Organ"),
-        (-22.0, -22.0, 24.0, SAPPHIRE, state.observatory_solved, "Observatory"),
-        (20.0, -20.0, 20.0, PARCHMENT, false, "Lookout"),
-        (14.2, 27.5, 16.0, AMBER, true, "Lighthouse"),
-        (20.8, 35.8, 12.0, EMERALD, true, "Grotto"),
-        (0.0, -42.0, 25.0, BRASS_LIGHT, state.bridge_lowered, "Sanctum"),
-    ] {
-        let p = to_pt(cx, cz);
-        painter.circle_filled(p, r, grass);
-        painter.circle_stroke(p, r, Stroke::new(1.5_f32, BRASS_MID));
-        painter.circle_filled(p, 6.5, if lit { dot_col } else { Color32::from_rgb(56, 44, 34) });
-        painter.text(p + Vec2::new(0.0, r * 0.52), Align2::CENTER_CENTER, lbl, egui::FontId::proportional(10.5), PARCHMENT);
+    for path in &spec.paths {
+        let col = Color32::from_rgba_unmultiplied(path.color[0], path.color[1], path.color[2], path.color[3]);
+        painter.line_segment(
+            [to_pt(path.a[0], path.a[1]), to_pt(path.b[0], path.b[1])],
+            Stroke::new(path.width, col),
+        );
     }
 
-    // Recovered Clockwork Relics marked as golden stars
-    for (ri, &(_, _, [rx, rz])) in RELIC_META.iter().enumerate() {
-        if state.collected_relics[ri] {
+    let land = Color32::from_rgb(spec.land_fill[0], spec.land_fill[1], spec.land_fill[2]);
+    for node in &spec.nodes {
+        let p = to_pt(node.pos[0], node.pos[1]);
+        painter.circle_filled(p, node.radius, land);
+        painter.circle_stroke(p, node.radius, Stroke::new(1.5_f32, BRASS_MID));
+        let dc = node.dot_color;
+        painter.circle_filled(
+            p,
+            6.5,
+            if node.lit { Color32::from_rgb(dc[0], dc[1], dc[2]) } else { Color32::from_rgb(56, 44, 34) },
+        );
+        painter.text(p + Vec2::new(0.0, node.radius * 0.52), Align2::CENTER_CENTER, node.label, egui::FontId::proportional(10.5), PARCHMENT);
+    }
+
+    for &([rx, rz], found) in &spec.relic_coords {
+        if found {
             let rp = to_pt(rx, rz);
             painter.circle_filled(rp, 4.5, AMBER);
             painter.circle_stroke(rp, 5.5, Stroke::new(1.0_f32, Color32::WHITE));
         }
     }
 
-    // Live player marker
     let pp = to_pt(player_pos.x, player_pos.z);
     let dir = Vec2::new(-player_yaw.sin(), -player_yaw.cos());
     let perp = Vec2::new(-dir.y, dir.x);
@@ -1075,7 +1131,6 @@ fn draw_island_map_painter(
     let br = pp - dir * 6.0 - perp * 5.0;
     painter.add(egui::Shape::convex_polygon(vec![tip, bl, br], Color32::from_rgb(255, 75, 85), Stroke::new(1.0_f32, Color32::WHITE)));
 
-    // Compass rose arrow (no missing Unicode glyph)
     let nc = rect.right_top() + Vec2::new(-18.0, 22.0);
     painter.add(egui::Shape::convex_polygon(
         vec![nc + Vec2::new(0.0, -10.0), nc + Vec2::new(-5.0, -1.0), nc + Vec2::new(5.0, -1.0)],
@@ -1332,10 +1387,17 @@ fn draw_settings_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut
         });
 }
 
-fn draw_victory_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut UiActions) {
+fn draw_victory_modal(
+    ctx: &egui::Context,
+    state: &mut GameState,
+    daily: &DailyChallenge,
+    actions: &mut UiActions,
+) {
     let screen = ctx.screen_rect();
-    let modal_w = (screen.width() - 36.0).clamp(240.0, 520.0);
-    let modal_h = (screen.height() - 44.0).clamp(200.0, 360.0);
+    let modal_w = (screen.width() - 36.0).clamp(240.0, 560.0);
+    let modal_h = (screen.height() - 44.0).clamp(220.0, 440.0);
+    let daily_opt = if state.is_daily { Some(daily) } else { None };
+    let share_card = format_share_card(daily_opt, state.realm_id, state);
 
     egui::Window::new("Aetherium Awakened")
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -1344,45 +1406,56 @@ fn draw_victory_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut 
         .title_bar(false)
         .fixed_size(Vec2::new(modal_w, modal_h))
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical().max_height((modal_h - 24.0).max(160.0)).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height((modal_h - 24.0).max(180.0)).show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(10.0);
-                    paint_diamond_star(ui, 32.0, AMBER);
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("AETHERIUM AWAKENED").size(if modal_w < 380.0 { 22.0 } else { 28.0 }).strong().color(BRASS_LIGHT));
-                    ui.add_space(10.0);
-                    ui.label("Golden dawn breaks across copper spires and restless seas as the Linking Engine roars to life.");
                     ui.add_space(8.0);
-                    ui.label(RichText::new("\"Welcome at last, latecomer. A new Age awaits.\" — Aldous Vance").italics().color(BRASS_LIGHT));
-                    ui.add_space(14.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(format!("TIME: {}", state.format_time())).strong().color(BRASS_LIGHT));
-                        ui.add_space(12.0);
-                        ui.label(RichText::new("CONDUITS: 4 / 4").strong().color(EMERALD));
-                        ui.add_space(12.0);
-                        ui.label(RichText::new(format!("PAGES: {} / 5", state.pages_found_count())).strong().color(AMBER));
-                        ui.add_space(12.0);
-                        ui.label(RichText::new(format!("RELICS: {} / 5", state.relics_found_count())).strong().color(BRASS_LIGHT));
-                    });
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(format!("ALMANAC #{}", state.seed_code())).size(12.0).color(BRASS_MID));
+                    paint_diamond_star(ui, 30.0, AMBER);
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!("{} AWAKENED", state.realm_id.title().to_uppercase()))
+                            .size(if modal_w < 380.0 { 20.0 } else { 25.0 })
+                            .strong()
+                            .color(BRASS_LIGHT),
+                    );
+                    ui.add_space(8.0);
+                    ui.label("Dawn breaks across the archipelago as the Linking Engine roars to life.");
+                    ui.add_space(10.0);
+                    Frame::new()
+                        .fill(Color32::from_rgba_premultiplied(16, 10, 6, 232))
+                        .stroke(Stroke::new(1.2_f32, BRASS_MID))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(&share_card).monospace().size(12.0).color(PARCHMENT));
+                        });
+                    ui.add_space(8.0);
+                    let copy_btn = egui::Button::new(RichText::new("COPY SHARE CARD").strong().color(INK))
+                        .fill(BRASS_LIGHT)
+                        .stroke(Stroke::new(1.5_f32, AMBER))
+                        .min_size(Vec2::new(178.0, 34.0));
+                    if ui.add(copy_btn).clicked() {
+                        actions.copy_share_card = true;
+                    }
+                    ui.add_space(8.0);
                     if state.relics_found_count() == 5 {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new("★ Master Artificer — All Relics Recovered").size(12.5).color(AMBER).strong());
+                        ui.label(RichText::new("★ Master Artificer — All Relics Recovered").size(12.0).color(AMBER).strong());
                     }
                     if state.yule_solved {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new("★ Solstice Keepsake Discovered").size(12.5).color(AMBER).strong());
+                        ui.label(RichText::new("★ Bonus Keepsake Discovered").size(12.0).color(AMBER).strong());
                     }
-                    ui.add_space(18.0);
+                    ui.add_space(12.0);
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("Continue Exploring").clicked() {
                             state.modal = ActiveModal::None;
                             actions.modal_closed_by_click = true;
                         }
-                        ui.add_space(12.0);
-                        let replay = egui::Button::new(RichText::new("Play Again").strong().color(INK)).fill(BRASS_LIGHT);
-                        if ui.add(replay).clicked() {
+                        ui.add_space(8.0);
+                        let other = state.realm_id.next();
+                        if ui.button(format!("Play {}", other.title())).clicked() {
+                            actions.select_realm = Some(other);
+                        }
+                        ui.add_space(8.0);
+                        if ui.button("Fresh Seed").clicked() {
                             actions.restart_clicked = true;
                         }
                     });

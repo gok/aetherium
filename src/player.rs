@@ -54,8 +54,15 @@ impl PlayerController {
     }
 
     pub fn reset(&mut self) {
-        self.pos = Vec3::new(0.0, get_terrain_height(0.0, 35.0, false) + self.eye_height, 35.0);
-        self.yaw = 0.0;
+        self.reset_at(
+            Vec3::new(0.0, get_terrain_height(0.0, 35.0, false) + self.eye_height, 35.0),
+            0.0,
+        );
+    }
+
+    pub fn reset_at(&mut self, pos: Vec3, yaw: f32) {
+        self.pos = pos;
+        self.yaw = yaw;
         self.pitch = 0.03;
         self.keys.clear();
         self.dragging = false;
@@ -87,6 +94,21 @@ impl PlayerController {
 
     /// Returns true if a footstep sound should play this tick.
     pub fn update_movement(&mut self, dt: f32, bridge_lowered: bool, obstacles: &[Obstacle], walls: &[WallSegment], can_control: bool) -> bool {
+        self.update_movement_with(
+            dt,
+            can_control,
+            |x, z| is_walkable(x, z, bridge_lowered, obstacles, walls),
+            |x, z| get_terrain_height(x, z, bridge_lowered),
+        )
+    }
+
+    pub fn update_movement_with(
+        &mut self,
+        dt: f32,
+        can_control: bool,
+        walkable_fn: impl Fn(f32, f32) -> bool,
+        height_fn: impl Fn(f32, f32) -> f32,
+    ) -> bool {
         let mut step_sound = false;
         if can_control {
             if self.keys.contains(&KeyCode::ArrowLeft) {
@@ -131,10 +153,10 @@ impl PlayerController {
                 let dx = (-sy * fwd + cy * strafe) * speed * dt;
                 let dz = (-cy * fwd - sy * strafe) * speed * dt;
 
-                if is_walkable(self.pos.x + dx, self.pos.z, bridge_lowered, obstacles, walls) {
+                if walkable_fn(self.pos.x + dx, self.pos.z) {
                     self.pos.x += dx;
                 }
-                if is_walkable(self.pos.x, self.pos.z + dz, bridge_lowered, obstacles, walls) {
+                if walkable_fn(self.pos.x, self.pos.z + dz) {
                     self.pos.z += dz;
                 }
 
@@ -149,7 +171,7 @@ impl PlayerController {
                 self.bob_offset *= (1.0 - dt * 10.0).max(0.0);
             }
 
-            let target_y = get_terrain_height(self.pos.x, self.pos.z, bridge_lowered) + self.eye_height;
+            let target_y = height_fn(self.pos.x, self.pos.z) + self.eye_height;
             self.pos.y += (target_y - self.pos.y) * (dt * 12.0).min(1.0);
         }
         step_sound

@@ -14,5 +14,12 @@ fn main() {
         }
         return;
     }
+    if args.iter().any(|a| a == "--validate-realms") {
+        if let Err(e) = aetherium::run_validate_realms() {
+            eprintln!("REALM_VALIDATION_FAILED: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     aetherium::run_native();
 }

@@ -10,6 +10,12 @@ struct FrameUniform {
     params: vec4<f32>, // x=time, y=dawn, z=fog_density, w=exposure
     pl_pos_range: array<vec4<f32>, 20>,
     pl_col_int: array<vec4<f32>, 20>,
+    biome_sky_top: vec4<f32>,
+    biome_sky_mid: vec4<f32>,
+    biome_sky_hor: vec4<f32>,
+    biome_water_deep: vec4<f32>,
+    biome_water_shallow: vec4<f32>,
+    biome_terrain_rock: vec4<f32>,
 };
 
 struct DepthParams {
@@ -191,21 +197,23 @@ fn compute_water_shadow(world_pos: vec3<f32>) -> f32 {
 fn sample_sky_mirror(dir_in: vec3<f32>, t: f32, dawn: f32, dist: f32) -> vec3<f32> {
     let dir = normalize(vec3<f32>(dir_in.x, max(dir_in.y, 0.015), dir_in.z));
     let h = clamp(dir.y, 0.0, 1.0);
-    let top = mix(vec3<f32>(0.025, 0.06, 0.16), vec3<f32>(0.16, 0.38, 0.72), dawn);
-    let mid = mix(vec3<f32>(0.16, 0.21, 0.38), vec3<f32>(0.76, 0.50, 0.42), dawn);
-    let hor = mix(vec3<f32>(0.98, 0.56, 0.28), vec3<f32>(1.32, 0.90, 0.50), dawn);
+    let top = frame.biome_sky_top.rgb;
+    let mid = frame.biome_sky_mid.rgb;
+    let hor = frame.biome_sky_hor.rgb;
+    let cloud_cover = clamp(frame.biome_sky_mid.w, 0.0, 1.5);
+    let aurora_enabled = clamp(frame.biome_sky_hor.w, 0.0, 1.0);
 
     var col = mix(hor, mid, smoothstep(0.0, 0.26, h));
     col = mix(col, top, smoothstep(0.22, 0.82, h));
 
-    let sun_dir = normalize(vec3<f32>(-0.75, mix(0.16, 0.36, dawn), -0.35));
+    let sun_dir = normalize(frame.sun_dir.xyz);
     let sun_amt = max(dot(dir, sun_dir), 0.0);
     col += mix(vec3<f32>(1.15, 0.58, 0.26), vec3<f32>(1.25, 0.88, 0.46), dawn) * pow(sun_amt, 7.0) * 0.52;
 
     // Reactive northern Aether Aurora mirror shimmer matching sky.wgsl Solstice patterns (LOD-skipped far away)
     let aurora_boost = clamp(frame.fog_color.w, 0.0, 1.0);
     let yule_mode = frame.sky_color.w;
-    if (h > 0.12 && dawn < 0.98 && (dist < 95.0 || aurora_boost >= 0.05 || yule_mode > 0.5)) {
+    if (aurora_enabled > 0.01 && h > 0.12 && dawn < 0.98 && (dist < 95.0 || aurora_boost >= 0.05 || yule_mode > 0.5)) {
         let north_w = smoothstep(-0.15, 0.82, -dir.z);
         let au_x = dir.x / (h + 0.35);
         let au = smoothstep(0.45, 0.82, fbm2(vec2<f32>(au_x * 1.45 + t * 0.032, h * 2.2 - t * 0.018)));
@@ -226,11 +234,11 @@ fn sample_sky_mirror(dir_in: vec3<f32>, t: f32, dawn: f32, dist: f32) -> vec3<f3
                 au_col = mix(vec3<f32>(0.14, 0.94, 0.66), vec3<f32>(0.76, 0.42, 1.0), smoothstep(0.25, 0.78, wave));
             }
         }
-        col += au_col * au * smoothstep(0.12, 0.40, h) * north_w * (0.18 + 0.18 * aurora_boost) * (1.0 - dawn * 0.82);
+        col += au_col * au * smoothstep(0.12, 0.40, h) * north_w * (0.18 + 0.18 * aurora_boost) * (1.0 - dawn * 0.82) * aurora_enabled;
     }
 
     // Distance-scaled drifting sunset/twilight clouds mirrored in water
-    if (h > 0.03) {
+    if (h > 0.03 && cloud_cover > 0.01) {
         let cuv = dir.xz / (h + 0.19) * 1.42 + vec2<f32>(t * 0.012, t * 0.004);
         var d1 = 0.0;
         var d2 = 0.0;
@@ -248,7 +256,7 @@ fn sample_sky_mirror(dir_in: vec3<f32>, t: f32, dawn: f32, dist: f32) -> vec3<f3
         let silver = pow(sun_amt, 6.0) * (1.0 - smoothstep(0.55, 0.92, d1)) * 0.75;
         let cloud_col = mix(cloud_dark, cloud_lit, light_edge * (0.36 + 0.64 * pow(sun_amt, 1.5)))
             + vec3<f32>(1.25, 0.82, 0.48) * silver;
-        col = mix(col, cloud_col, cloud_mask * 0.80);
+        col = mix(col, cloud_col, clamp(cloud_mask * 0.80 * cloud_cover, 0.0, 1.0));
     }
 
     let haze = exp(-h * 7.5);
@@ -302,8 +310,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // Physically based Beer-Lambert optical water depth absorption
     let transmittance = exp(-water_depth * vec3<f32>(0.42, 0.14, 0.08));
-    let deep_col = vec3<f32>(0.008, 0.032, 0.082);
-    let shallow_col = vec3<f32>(0.045, 0.24, 0.28);
+    let deep_col = frame.biome_water_deep.rgb;
+    let shallow_col = frame.biome_water_shallow.rgb;
     var water_body = mix(shallow_col, deep_col, clamp(1.0 - transmittance.g, 0.0, 1.0));
 
     // Vivid subsurface emerald-jade wave-crest scattering (gated by directional sun shadow)
