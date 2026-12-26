@@ -20,6 +20,7 @@ pub struct PlayerController {
     pub bob_offset: f32,
     pub step_accum: f32,
     pub hovered_idx: Option<usize>,
+    pub touch_move: (f32, f32), // (strafe, forward) in [-1.0, 1.0]
 }
 
 impl PlayerController {
@@ -40,6 +41,7 @@ impl PlayerController {
             bob_offset: 0.0,
             step_accum: 0.0,
             hovered_idx: None,
+            touch_move: (0.0, 0.0),
         }
     }
 
@@ -52,6 +54,7 @@ impl PlayerController {
         self.mouse_locked = false;
         self.bob_offset = 0.0;
         self.hovered_idx = None;
+        self.touch_move = (0.0, 0.0);
     }
 
     pub fn eye_pos(&self) -> Vec3 {
@@ -81,8 +84,8 @@ impl PlayerController {
                 self.yaw -= 1.85 * dt;
             }
 
-            let mut fwd = 0.0_f32;
-            let mut strafe = 0.0_f32;
+            let mut fwd = self.touch_move.1;
+            let mut strafe = self.touch_move.0;
             if self.keys.contains(&KeyCode::KeyW) || self.keys.contains(&KeyCode::ArrowUp) {
                 fwd += 1.0;
             }
@@ -96,12 +99,20 @@ impl PlayerController {
                 strafe -= 1.0;
             }
 
-            if fwd != 0.0 || strafe != 0.0 {
-                let len = fwd.hypot(strafe);
-                fwd /= len;
-                strafe /= len;
-                let sprint = self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight);
-                let speed = if sprint { 9.4 } else { 6.0 };
+            let raw_len = fwd.hypot(strafe);
+            if raw_len > 0.02 {
+                let mag = raw_len.min(1.0);
+                fwd = (fwd / raw_len) * mag;
+                strafe = (strafe / raw_len) * mag;
+                let shift = self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight);
+                let stick_run = self.touch_move.0.hypot(self.touch_move.1) > 0.88;
+                let speed = if shift {
+                    9.4
+                } else if stick_run {
+                    8.4
+                } else {
+                    6.0
+                };
                 let (sy, cy) = (self.yaw.sin(), self.yaw.cos());
                 let dx = (-sy * fwd + cy * strafe) * speed * dt;
                 let dz = (-cy * fwd - sy * strafe) * speed * dt;
@@ -113,7 +124,7 @@ impl PlayerController {
                     self.pos.z += dz;
                 }
 
-                self.bob_timer += dt * if sprint { 12.0 } else { 8.5 };
+                self.bob_timer += dt * if shift || stick_run { 12.0 } else { 8.5 };
                 self.bob_offset = self.bob_timer.sin() * 0.06;
                 self.step_accum += dt * speed;
                 if self.step_accum > 2.45 {
@@ -142,6 +153,45 @@ impl PlayerController {
         let far = inv.project_point3(Vec3::new(ndc_x, ndc_y, 1.0));
         let dir = (far - near).normalize_or_zero();
         (eye, dir)
+    }
+
+    pub fn pick_at(
+        &self,
+        interactables: &[Interactable],
+        view_proj: Mat4,
+        screen_w: f32,
+        screen_h: f32,
+        pt: (f32, f32),
+        max_dist: f32,
+    ) -> Option<usize> {
+        let eye = self.eye_pos();
+        let mut best: Option<(usize, f32)> = None;
+        if screen_w > 1.0 && screen_h > 1.0 {
+            let ndc_x = (pt.0 / screen_w) * 2.0 - 1.0;
+            let ndc_y = 1.0 - (pt.1 / screen_h) * 2.0;
+            let inv = view_proj.inverse();
+            let near = inv.project_point3(Vec3::new(ndc_x, ndc_y, 0.0));
+            let far = inv.project_point3(Vec3::new(ndc_x, ndc_y, 1.0));
+            let dir = (far - near).normalize_or_zero();
+            for (i, item) in interactables.iter().enumerate() {
+                if let Some(t) = ray_aabb(eye, dir, item.min, item.max) {
+                    if t >= 0.0 && t <= max_dist && best.map_or(true, |(_, bt)| t < bt) {
+                        best = Some((i, t));
+                    }
+                }
+            }
+        }
+        if best.is_none() {
+            let dir_c = self.forward();
+            for (i, item) in interactables.iter().enumerate() {
+                if let Some(t) = ray_aabb(eye, dir_c, item.min, item.max) {
+                    if t >= 0.0 && t <= max_dist && best.map_or(true, |(_, bt)| t < bt) {
+                        best = Some((i, t));
+                    }
+                }
+            }
+        }
+        best.map(|(i, _)| i)
     }
 
     pub fn update_hover(&mut self, interactables: &[Interactable], view_proj: Mat4, screen_w: f32, screen_h: f32, can_control: bool) {

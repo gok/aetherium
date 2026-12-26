@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>AETHERIUM — The Clockwork Isle (Rust / WebGPU)</title>
   <link rel="icon" type="image/png" sizes="64x64" href="./assets/favicon.png" />
   <link rel="apple-touch-icon" sizes="256x256" href="./assets/icon-256.png" />
@@ -11,7 +13,13 @@
     html, body {
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
       background: #120c08;
       color: #e9d9b4;
       font-family: Georgia, "Palatino Linotype", serif;
@@ -19,14 +27,16 @@
     #canvas-container {
       position: fixed;
       inset: 0;
-      width: 100vw;
-      height: 100vh;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
     }
     #canvas-container canvas {
       display: block;
       width: 100% !important;
       height: 100% !important;
       outline: none;
+      touch-action: none;
     }
     #loading-overlay {
       position: fixed;
@@ -88,6 +98,11 @@
     .legacy-link:hover {
       color: #f0cf85;
       border-color: rgba(240, 207, 133, 0.7);
+    }
+    @media (max-width: 720px), (pointer: coarse) {
+      .legacy-link {
+        display: none;
+      }
     }
   </style>
 </head>

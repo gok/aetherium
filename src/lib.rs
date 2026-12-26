@@ -13,7 +13,7 @@ use glam::{Mat4, Vec3};
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
@@ -173,6 +173,59 @@ pub struct App {
     ignore_motion_timer: f32,
     suppress_click_interact_timer: f32,
     suppress_next_egui_release: bool,
+    touch_mode: bool,
+    move_touch_id: Option<u64>,
+    move_touch_origin: (f32, f32),
+    look_touch_id: Option<u64>,
+    look_touch_start: (f32, f32),
+    look_touch_last: (f32, f32),
+    look_touch_moved: bool,
+    look_touch_time: f32,
+    last_view_proj: Mat4,
+    last_logical_size: (f32, f32),
+}
+
+#[cfg(target_arch = "wasm32")]
+fn wasm_viewport_size(touch_mode: bool) -> (f64, f64, u32, u32) {
+    let win = web_sys::window();
+    let doc = win.as_ref().and_then(|w| w.document());
+    let (iw, ih) = win
+        .as_ref()
+        .map(|w| {
+            (
+                w.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0),
+                w.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(760.0),
+            )
+        })
+        .unwrap_or((1280.0, 760.0));
+    let (cw, ch) = doc
+        .and_then(|d| d.get_element_by_id("aetherium-canvas"))
+        .map(|el| {
+            let w = el.client_width() as f64;
+            let h = el.client_height() as f64;
+            if w > 0.0 && h > 0.0 {
+                (w, h)
+            } else {
+                (iw, ih)
+            }
+        })
+        .unwrap_or((iw, ih));
+    let raw_dpr = win.as_ref().map(|w| w.device_pixel_ratio()).unwrap_or(1.0);
+    let render_dpr = if touch_mode {
+        raw_dpr.clamp(1.0, 1.5)
+    } else {
+        raw_dpr.clamp(1.0, 2.0)
+    };
+    let pw = (cw * render_dpr).round().max(1.0) as u32;
+    let ph = (ch * render_dpr).round().max(1.0) as u32;
+    (cw, ch, pw, ph)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn detect_touch_device() -> bool {
+    web_sys::window()
+        .map(|w| w.navigator().max_touch_points() > 0)
+        .unwrap_or(false)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -268,6 +321,7 @@ fn sync_modal_transition_inner(
         *prev_modal_open = true;
         *return_to_mouse_look = player.mouse_locked;
         player.keys.clear();
+        player.touch_move = (0.0, 0.0);
         if let Some(w) = window {
             apply_mouse_look(w, player, ignore_motion_timer, false);
         } else {
@@ -300,6 +354,10 @@ impl App {
         let mut scene = WorldScene::new();
         scene.update_labels(&state);
         state.dirty_gauges = true;
+        #[cfg(target_arch = "wasm32")]
+        let touch_mode = detect_touch_device();
+        #[cfg(not(target_arch = "wasm32"))]
+        let touch_mode = false;
         Self {
             proxy,
             gpu: None,
@@ -314,10 +372,30 @@ impl App {
             ignore_motion_timer: 0.0,
             suppress_click_interact_timer: 0.0,
             suppress_next_egui_release: false,
+            touch_mode,
+            move_touch_id: None,
+            move_touch_origin: (78.0, 600.0),
+            look_touch_id: None,
+            look_touch_start: (0.0, 0.0),
+            look_touch_last: (0.0, 0.0),
+            look_touch_moved: false,
+            look_touch_time: 0.0,
+            last_view_proj: Mat4::IDENTITY,
+            last_logical_size: (1280.0, 760.0),
         }
     }
 
+    fn clear_touch_state(&mut self) {
+        self.move_touch_id = None;
+        self.look_touch_id = None;
+        self.look_touch_moved = false;
+        self.player.touch_move = (0.0, 0.0);
+    }
+
     fn set_mouse_look(&mut self, locked: bool) {
+        if locked && self.touch_mode {
+            return;
+        }
         if let Some(gpu) = &self.gpu {
             apply_mouse_look(
                 &gpu.window,
@@ -355,6 +433,9 @@ impl App {
     }
 
     fn sync_modal_transition(&mut self, closed_by_click: bool) {
+        if !matches!(self.state.modal, ActiveModal::None) {
+            self.clear_touch_state();
+        }
         let win = self.gpu.as_ref().map(|g| &*g.window);
         sync_modal_transition_inner(
             win,
@@ -676,31 +757,42 @@ impl App {
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
-        // Sync canvas backing size immediately on WASM (winit can leave it at 1x1 before first resize)
+        // Sync canvas backing size immediately on WASM using exact client size & clamped DPR
         #[cfg(target_arch = "wasm32")]
-        {
-            if let Some(win) = web_sys::window() {
-                if let Some(doc) = win.document() {
-                    if let Some(el) = doc.get_element_by_id("aetherium-canvas") {
-                        use wasm_bindgen::JsCast;
-                        if let Ok(canvas) = el.dyn_into::<web_sys::HtmlCanvasElement>() {
-                            let dpr = win.device_pixel_ratio().clamp(1.0, 2.0);
-                            let cw = (canvas.client_width() as f64).max(win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0));
-                            let ch = (canvas.client_height() as f64).max(win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(760.0));
-                            let pw = (cw * dpr).max(1.0) as u32;
-                            let ph = (ch * dpr).max(1.0) as u32;
-                            if gpu.config.width != pw || gpu.config.height != ph {
-                                canvas.set_width(pw);
-                                canvas.set_height(ph);
-                                gpu.resize(PhysicalSize::new(pw, ph));
-                            }
-                        }
+        let (logical_w, logical_h) = {
+            let (cw, ch, pw, ph) = wasm_viewport_size(self.touch_mode);
+            if let Some(el) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.get_element_by_id("aetherium-canvas"))
+            {
+                use wasm_bindgen::JsCast;
+                if let Ok(canvas) = el.dyn_into::<web_sys::HtmlCanvasElement>() {
+                    if gpu.config.width != pw || gpu.config.height != ph {
+                        canvas.set_width(pw);
+                        canvas.set_height(ph);
+                        gpu.resize(PhysicalSize::new(pw, ph));
                     }
                 }
             }
-        }
+            (cw.max(1.0) as f32, ch.max(1.0) as f32)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let (logical_w, logical_h) = {
+            let scale_f = gpu.window.scale_factor() as f32;
+            (
+                (gpu.config.width as f32 / scale_f.max(0.1)).max(1.0),
+                (gpu.config.height as f32 / scale_f.max(0.1)).max(1.0),
+            )
+        };
+        self.last_logical_size = (logical_w, logical_h);
+
         let aspect = (gpu.config.width as f32 / gpu.config.height.max(1) as f32).max(0.1);
-        let proj = Mat4::perspective_rh(62.0_f32.to_radians(), aspect, 0.15, 340.0);
+        let fov_deg = if aspect < 1.0 {
+            (62.0 / aspect.sqrt()).min(88.0)
+        } else {
+            62.0
+        };
+        let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, 0.15, 340.0);
 
         let (cam_pos, view) = if !self.state.started {
             let orbit = t * 0.09 + 0.55;
@@ -710,13 +802,13 @@ impl App {
             (self.player.eye_pos(), self.player.view_matrix())
         };
         let view_proj = proj * view;
+        self.last_view_proj = view_proj;
 
-        let scale_f = gpu.window.scale_factor() as f32;
         self.player.update_hover(
             &self.scene.interactables,
             view_proj,
-            gpu.config.width as f32 / scale_f.max(0.1),
-            gpu.config.height as f32 / scale_f.max(0.1),
+            logical_w,
+            logical_h,
             can_control,
         );
         let hovered_action = self.player.hovered_idx.map(|i| self.scene.interactables[i].action);
@@ -797,12 +889,31 @@ impl App {
         // Build scene draw commands & frame uniform
         let (frame_u, draws) = self.scene.build_frame(&self.state, t, view_proj, cam_pos, hovered_action);
 
-        // Run egui frame
-        let raw_input = gpu.egui_state.take_egui_input(&gpu.window);
+        // Run egui frame (force logical CSS rect on WASM so DPR 3.0 iPhones match clamped backing buffer 1:1)
+        #[allow(unused_mut)]
+        let mut raw_input = gpu.egui_state.take_egui_input(&gpu.window);
+        #[cfg(target_arch = "wasm32")]
+        {
+            raw_input.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(logical_w, logical_h),
+            ));
+        }
         let hovered_ref = self.player.hovered_idx.map(|i| &self.scene.interactables[i]);
+        let touch_mode = self.touch_mode;
+        let touch_move = self.player.touch_move;
         let mut ui_actions = ui::UiActions::default();
         let full_output = gpu.egui_ctx.run(raw_input, |ctx| {
-            ui_actions = ui::draw_ui(ctx, &mut self.state, self.player.pos, self.player.yaw, hovered_ref, self.player.mouse_locked);
+            ui_actions = ui::draw_ui(
+                ctx,
+                &mut self.state,
+                self.player.pos,
+                self.player.yaw,
+                hovered_ref,
+                self.player.mouse_locked,
+                touch_mode,
+                touch_move,
+            );
         });
         let mut platform_output = full_output.platform_output;
         if self.player.mouse_locked {
@@ -821,18 +932,23 @@ impl App {
         let modal_closed_by_click = ui_actions.modal_closed_by_click;
         let start_clicked = ui_actions.start_clicked;
         let restart_clicked = ui_actions.restart_clicked;
+        let interact_clicked = ui_actions.interact_clicked;
         if start_clicked {
             self.audio.unlock();
             self.state.started = true;
             self.state.elapsed_sec = 0.0;
             self.state.show_toast("Dusk lingers over the Arrival Pier. Read Aldous Vance's weathered leaf on the lectern ahead.", 5.6);
-            apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+            if !self.touch_mode {
+                apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+            }
         }
         if restart_clicked {
             self.state.reset();
             self.player.reset();
             self.scene.update_labels(&self.state);
-            apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+            if !self.touch_mode {
+                apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+            }
         }
         if ui_actions.toggle_mute {
             self.state.muted = !self.state.muted;
@@ -846,13 +962,29 @@ impl App {
             &mut self.return_to_mouse_look,
             &mut self.ignore_motion_timer,
             &mut self.suppress_click_interact_timer,
-            modal_closed_by_click,
+            modal_closed_by_click && !self.touch_mode,
         );
+        if !matches!(self.state.modal, ActiveModal::None) {
+            self.clear_touch_state();
+        }
+        if interact_clicked && matches!(self.state.modal, ActiveModal::None) {
+            if let Some(idx) = self.player.hovered_idx {
+                let act = self.scene.interactables[idx].action;
+                self.handle_action(act);
+            }
+        }
 
-        let tris = gpu.egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        #[cfg(target_arch = "wasm32")]
+        let effective_ppp = (gpu.config.width as f32 / logical_w.max(1.0)).max(0.5);
+        #[cfg(not(target_arch = "wasm32"))]
+        let effective_ppp = full_output.pixels_per_point;
+        let tris = gpu.egui_ctx.tessellate(full_output.shapes, effective_ppp);
         let screen_desc = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [gpu.config.width, gpu.config.height],
-            pixels_per_point: full_output.pixels_per_point,
+            pixels_per_point: effective_ppp,
         };
 
         let output = match gpu.surface.get_current_texture() {
@@ -921,11 +1053,7 @@ impl ApplicationHandler<AppEvent> for App {
             use winit::platform::web::WindowAttributesExtWebSys;
             let win = web_sys::window().expect("window");
             let doc = win.document().expect("document");
-            let dpr = win.device_pixel_ratio().clamp(1.0, 2.0);
-            let iw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
-            let ih = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(760.0);
-            let pw = (iw * dpr).max(1.0) as u32;
-            let ph = (ih * dpr).max(1.0) as u32;
+            let (_, _, pw, ph) = wasm_viewport_size(self.touch_mode);
 
             let canvas = doc
                 .create_element("canvas")
@@ -988,11 +1116,7 @@ impl ApplicationHandler<AppEvent> for App {
                             if let Some(el) = doc.get_element_by_id("aetherium-canvas") {
                                 use wasm_bindgen::JsCast;
                                 if let Ok(canvas) = el.dyn_into::<web_sys::HtmlCanvasElement>() {
-                                    let dpr = win.device_pixel_ratio().clamp(1.0, 2.0);
-                                    let iw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
-                                    let ih = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(760.0);
-                                    let pw = (iw * dpr).max(1.0) as u32;
-                                    let ph = (ih * dpr).max(1.0) as u32;
+                                    let (_, _, pw, ph) = wasm_viewport_size(self.touch_mode);
                                     canvas.set_width(pw);
                                     canvas.set_height(ph);
                                     gpu.resize(PhysicalSize::new(pw, ph));
@@ -1067,6 +1191,7 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
                 self.player.keys.clear();
+                self.clear_touch_state();
                 self.set_mouse_look(false);
             }
             WindowEvent::Resized(sz) => {
@@ -1152,7 +1277,109 @@ impl ApplicationHandler<AppEvent> for App {
                     }
                 }
             }
+            WindowEvent::Touch(touch) => {
+                self.touch_mode = true;
+                if matches!(touch.phase, TouchPhase::Started | TouchPhase::Ended) {
+                    self.audio.unlock();
+                }
+                let Some(gpu) = &self.gpu else {
+                    return;
+                };
+                let sf = gpu.window.scale_factor() as f32;
+                let (lx, ly) = (
+                    touch.location.x as f32 / sf.max(0.1),
+                    touch.location.y as f32 / sf.max(0.1),
+                );
+                let (logical_w, logical_h) = self.last_logical_size;
+                let can_play = self.state.started && matches!(self.state.modal, ActiveModal::None);
+                if !can_play {
+                    if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                        self.clear_touch_state();
+                    }
+                    return;
+                }
+                let stick_center = (78.0_f32, logical_h - 88.0_f32);
+                match touch.phase {
+                    TouchPhase::Started => {
+                        if egui_consumed {
+                            return;
+                        }
+                        let dist_stick = (lx - stick_center.0).hypot(ly - stick_center.1);
+                        let in_stick_zone = dist_stick <= 110.0 || (lx < logical_w * 0.36 && ly > logical_h * 0.58);
+                        if in_stick_zone && self.move_touch_id.is_none() {
+                            self.move_touch_id = Some(touch.id);
+                            self.move_touch_origin = stick_center;
+                            let mut sx = (lx - stick_center.0) / 48.0;
+                            let mut sy = (stick_center.1 - ly) / 48.0;
+                            let len = sx.hypot(sy);
+                            if len > 1.0 {
+                                sx /= len;
+                                sy /= len;
+                            }
+                            self.player.touch_move = (sx, sy);
+                        } else if self.look_touch_id.is_none() {
+                            self.look_touch_id = Some(touch.id);
+                            self.look_touch_start = (lx, ly);
+                            self.look_touch_last = (lx, ly);
+                            self.look_touch_moved = false;
+                            self.look_touch_time = self.state.total_time;
+                            self.player.mouse_pos = (lx, ly);
+                        }
+                    }
+                    TouchPhase::Moved => {
+                        if self.move_touch_id == Some(touch.id) {
+                            let (ox, oy) = self.move_touch_origin;
+                            let mut sx = (lx - ox) / 48.0;
+                            let mut sy = (oy - ly) / 48.0;
+                            let len = sx.hypot(sy);
+                            if len > 1.0 {
+                                sx /= len;
+                                sy /= len;
+                            }
+                            self.player.touch_move = (sx, sy);
+                        } else if self.look_touch_id == Some(touch.id) {
+                            let dx = lx - self.look_touch_last.0;
+                            let dy = ly - self.look_touch_last.1;
+                            if (lx - self.look_touch_start.0).hypot(ly - self.look_touch_start.1) > 12.0 {
+                                self.look_touch_moved = true;
+                            }
+                            self.player.yaw -= dx * 0.0052;
+                            self.player.pitch = (self.player.pitch - dy * 0.0052).clamp(-1.25, 1.25);
+                            self.look_touch_last = (lx, ly);
+                        }
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        if self.move_touch_id == Some(touch.id) {
+                            self.move_touch_id = None;
+                            self.player.touch_move = (0.0, 0.0);
+                        } else if self.look_touch_id == Some(touch.id) {
+                            let elapsed = self.state.total_time - self.look_touch_time;
+                            let is_tap = touch.phase == TouchPhase::Ended
+                                && !self.look_touch_moved
+                                && elapsed < 0.45
+                                && self.suppress_click_interact_timer <= 0.0;
+                            self.look_touch_id = None;
+                            if is_tap {
+                                if let Some(idx) = self.player.pick_at(
+                                    &self.scene.interactables,
+                                    self.last_view_proj,
+                                    logical_w,
+                                    logical_h,
+                                    (lx, ly),
+                                    8.5,
+                                ) {
+                                    let act = self.scene.interactables[idx].action;
+                                    self.handle_action(act);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             WindowEvent::MouseInput { state: btn_state, button: MouseButton::Left, .. } => {
+                if self.touch_mode {
+                    return;
+                }
                 if is_suppressed_release {
                     return;
                 }
