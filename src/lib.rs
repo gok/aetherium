@@ -1709,6 +1709,9 @@ impl App {
         if ui_actions.settings_changed {
             save_state_to_storage(&self.state);
         }
+        if ui_actions.exit_zoom {
+            self.player.zoom_held = false;
+        }
         let modal_win = self.gpu.as_ref().map(|g| &*g.window);
         sync_modal_transition_inner(
             modal_win,

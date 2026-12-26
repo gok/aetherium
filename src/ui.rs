@@ -28,6 +28,7 @@ pub struct UiActions {
     pub restart_clicked: bool,
     pub toggle_mute: bool,
     pub toggle_lantern: bool,
+    pub exit_zoom: bool,
     pub settings_changed: bool,
     pub modal_closed_by_click: bool,
     pub interact_clicked: bool,
@@ -111,6 +112,45 @@ pub fn draw_ui(
                 Stroke::new(1.3_f32, Color32::from_rgba_unmultiplied(240, 207, 133, (zb * 140.0) as u8)),
             );
         }
+    }
+
+    // Prominent Brass Monocle Zoom status pill (with clickable Zoom Out button!)
+    if state.zoom_blend > 0.25 && !state.photo_mode && matches!(state.modal, ActiveModal::None) {
+        let sw = ctx.screen_rect().width();
+        let mut y_off = if sw < 960.0 { 102.0 } else { 52.0 };
+        if !matches!(state.ride, RideState::Walking) {
+            y_off += 38.0;
+        }
+        if state.melody_strip.is_some() {
+            y_off += 56.0;
+        }
+        egui::Area::new("zoom_status_pill".into())
+            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, y_off))
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(Color32::from_rgba_premultiplied(24, 15, 9, 232))
+                    .stroke(Stroke::new(1.5_f32, BRASS_LIGHT))
+                    .corner_radius(CornerRadius::same(16))
+                    .inner_margin(Margin::symmetric(14, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let label = if state.gamepad_connected {
+                                "BRASS MONOCLE (2.2×) — Release LT / Press Z"
+                            } else {
+                                "BRASS MONOCLE (2.2×) — Press Z or Esc to Zoom Out"
+                            };
+                            ui.label(RichText::new(label).color(BRASS_LIGHT).size(12.0).strong());
+                            ui.add_space(6.0);
+                            let btn = egui::Button::new(RichText::new("Zoom Out [Z]").size(11.0).strong().color(INK))
+                                .fill(BRASS_LIGHT)
+                                .stroke(Stroke::new(1.0_f32, AMBER))
+                                .corner_radius(CornerRadius::same(10));
+                            if ui.add(btn).clicked() {
+                                actions.exit_zoom = true;
+                            }
+                        });
+                    });
+            });
     }
 
     // Golden-white Daguerreotype shutter flash overlay
