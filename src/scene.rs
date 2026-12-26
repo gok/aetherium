@@ -77,7 +77,7 @@ impl WorldScene {
         // Welcome Arch plinths, semaphore post, and pier cargo crates/barrels
         add(-3.3, 22.2, 0.72);
         add(3.3, 22.2, 0.72);
-        add(2.95, 24.4, 0.55);
+        add(2.95, 24.4, 0.68);
         add(-2.65, 36.1, 0.65);
         add(-2.45, 35.25, 0.52);
         add(2.65, 35.9, 0.62);
@@ -98,21 +98,21 @@ impl WorldScene {
         add_wall(10.35, -0.26, 24.15, -0.26, 0.50);
         add_wall(10.35, 6.26, 24.15, 6.26, 0.50);
         // Central spire + 4 beacons
-        add(0.0, 0.0, 3.15);
-        add(-3.2, 1.5, 0.55);
-        add(3.2, 1.5, 0.55);
-        add(-2.0, -2.8, 0.55);
-        add(2.0, -2.8, 0.55);
+        add(0.0, 0.0, 3.45);
+        add(-3.2, 1.5, 0.76);
+        add(3.2, 1.5, 0.76);
+        add(-2.0, -2.8, 0.76);
+        add(2.0, -2.8, 0.76);
         // Master Ignition pedestal + gate towers
-        add(0.0, -12.6, 1.15);
+        add_wall(-1.25, -12.6, 1.25, -12.6, 0.95);
         add(-3.9, -13.9, 1.0);
         add(3.9, -13.9, 1.0);
         // Lecterns (Pages I..V)
-        add(2.3, 29.0, 0.5);
-        add(-28.4, -1.2, 0.5);
-        add(28.4, 8.9, 0.5);
-        add(21.8, -20.8, 0.5);
-        add(-25.2, -18.6, 0.5);
+        add(2.3, 29.0, 0.65);
+        add(-28.4, -1.2, 0.65);
+        add(28.4, 8.9, 0.65);
+        add(21.8, -20.8, 0.65);
+        add(-25.2, -18.6, 0.65);
         // Gas streetlamps
         for &(lx, lz) in &[
             (-3.1, 34.0), (3.1, 34.0), (-3.1, 25.0), (3.1, 25.0),
@@ -122,45 +122,67 @@ impl WorldScene {
         ] {
             add(lx, lz, 0.42);
         }
-        // Foundry walls (East opening kept wide!)
+        // Foundry walls (continuous segments sealing gaps; East opening kept wide!)
         for i in 0..14 {
             let a = (i as f32 / 14.0) * TAU;
             if a.cos() > 0.72 { continue; }
             add(-32.0 + a.cos() * 9.0, 4.0 + a.sin() * 9.0, 1.35);
+            let a2 = (((i + 1) % 14) as f32 / 14.0) * TAU;
+            if a2.cos() <= 0.72 {
+                add_wall(
+                    -32.0 + a.cos() * 9.0,
+                    4.0 + a.sin() * 9.0,
+                    -32.0 + a2.cos() * 9.0,
+                    4.0 + a2.sin() * 9.0,
+                    0.85,
+                );
+            }
         }
         add(-32.0 + 8.6, 4.0 - 2.9, 0.75);
         add(-32.0 + 8.6, 4.0 + 2.9, 0.75);
         add(-36.6, 4.0, 2.9);
-        add(-31.65, 1.4, 1.0);
-        add(-31.65, 4.0, 1.0);
-        add(-31.65, 6.6, 1.0);
-        add(-29.6, 9.2, 0.55);
-        // Conservatory pillars/walls (West opening kept wide!)
+        add_wall(-31.65, -0.3, -31.65, 8.3, 1.15);
+        add(-29.6, 9.2, 0.68);
+        // Conservatory pillars/walls (continuous glass-bay walls; West opening kept wide!)
         for i in 0..8 {
             let a = (i as f32 / 8.0) * TAU + PI / 8.0;
             add(32.0 + a.cos() * 8.8, 4.0 + a.sin() * 8.8, 0.68);
             let mid_a = a + PI / 8.0;
             if mid_a.cos() < -0.65 { continue; }
-            add(32.0 + mid_a.cos() * 8.1, 4.0 + mid_a.sin() * 8.1, 1.3);
+            let a2 = ((i + 1) as f32 / 8.0) * TAU + PI / 8.0;
+            add_wall(
+                32.0 + a.cos() * 8.4,
+                4.0 + a.sin() * 8.4,
+                32.0 + a2.cos() * 8.4,
+                4.0 + a2.sin() * 8.4,
+                0.80,
+            );
         }
-        add(34.2, 1.4, 1.2);
-        add(34.2, 4.0, 1.2);
-        add(34.2, 6.6, 1.2);
-        add(31.4, 8.6, 0.62);
+        add_wall(34.2, -0.2, 34.2, 8.2, 1.35);
+        add(34.6, -1.1, 0.95);
+        add(34.6, 9.1, 0.95);
+        add(26.2, -0.4, 0.78);
+        add(26.2, 8.4, 0.78);
+        add(31.4, 8.6, 0.68);
         // Relocated Antique Brass Phonograph in Central Clockwork Plaza (clear of steam grates & causeway)
-        add(5.8, -2.0, 0.75);
+        add(5.8, -2.0, 0.88);
         // Grand Clockwork Yule Tree & Clockwork Snowman
-        add(-8.4, -2.4, 1.55);
-        add(5.2, 20.6, 0.75);
-        // Observatory walls (SE opening kept wide!)
+        add(-8.4, -2.4, 2.05);
+        add(5.2, 20.6, 0.95);
+        // Observatory walls (continuous tangent segments per stone bay; SE opening kept wide!)
         for i in 0..12 {
             let a = (i as f32 / 12.0) * TAU;
             let diff = ((a - FRAC_PI_4).sin()).atan2((a - FRAC_PI_4).cos()).abs();
             if diff < 0.62 { continue; }
-            add(-22.0 + a.cos() * 8.1, -22.0 + a.sin() * 8.1, 1.35);
+            let cx = -22.0 + a.cos() * 8.1;
+            let cz = -22.0 + a.sin() * 8.1;
+            let tx = -a.sin() * 2.15;
+            let tz = a.cos() * 2.15;
+            add_wall(cx - tx, cz - tz, cx + tx, cz + tz, 0.85);
         }
-        add(-22.0, -22.0, 1.5);
-        add(-18.8, -18.8, 1.3);
+        add(-22.0, -22.0, 1.85);
+        // Full-width rotated console at (-18.8, -18.8) (Quat::from_rotation_y(FRAC_PI_4))
+        add_wall(-18.8 - 1.84, -18.8 + 1.84, -18.8 + 1.84, -18.8 - 1.84, 0.95);
         // Lookout columns + perimeter brass railings (segment i=2 open for SW entrance) + spyglass
         for i in 0..6 {
             let a = (i as f32 / 6.0) * TAU;
@@ -176,25 +198,27 @@ impl WorldScene {
                 );
             }
         }
-        add(18.4, -21.2, 0.65);
-        // Sanctum colonnade + 4 Vault Resonator pedestals
+        add(18.4, -21.2, 0.78);
+        // Sanctum colonnade + Linking Engine core + 4 Vault Resonator pedestals
         for i in 0..8 {
             let a = (i as f32 / 8.0) * TAU + PI / 8.0;
             add(a.cos() * 8.2, -42.0 + a.sin() * 8.2, 0.95);
         }
+        add(0.0, -42.0, 1.75);
         for &(vx, vz) in &[(-3.6_f32, -38.4_f32), (3.6, -38.4), (-3.6, -45.6), (3.6, -45.6)] {
-            add(vx, vz, 0.65);
+            add(vx, vz, 0.85);
         }
         // Kinetic steampunk gizmos & plaza contraptions
         add(-10.8, 6.2, 1.0);
         add(10.8, 6.2, 1.0);
         add(-5.6, -10.8, 0.95);
         add(5.6, -10.8, 0.95);
-        add(6.8, 8.8, 1.15);
+        add(6.8, 8.8, 1.35);
+        add_wall(5.6, 8.0, 8.0, 8.0, 0.78);
         add(-33.4, -0.6, 0.75);
         // Heavy steamworks machinery
-        add(-7.2, 8.6, 1.65);
-        add(-24.8, 9.5, 1.5);
+        add_wall(-9.0, 8.6, -5.4, 8.6, 1.25);
+        add_wall(-26.3, 9.5, -23.3, 9.5, 1.35);
         add(-3.15, 26.2, 0.55);
     }
 

@@ -229,7 +229,32 @@ fn detect_touch_device() -> bool {
 }
 
 #[cfg(target_arch = "wasm32")]
+fn wasm_supports_pointer_lock() -> bool {
+    let Some(win) = web_sys::window() else {
+        return false;
+    };
+    let Some(doc) = win.document() else {
+        return false;
+    };
+    let has_exit = js_sys::Reflect::get(doc.as_ref(), &wasm_bindgen::JsValue::from_str("exitPointerLock"))
+        .map(|v| v.is_function())
+        .unwrap_or(false);
+    let has_request = doc
+        .get_element_by_id("aetherium-canvas")
+        .and_then(|el| {
+            js_sys::Reflect::get(el.as_ref(), &wasm_bindgen::JsValue::from_str("requestPointerLock"))
+                .ok()
+                .map(|v| v.is_function())
+        })
+        .unwrap_or(false);
+    has_exit && has_request
+}
+
+#[cfg(target_arch = "wasm32")]
 fn is_wasm_pointer_locked() -> bool {
+    if !wasm_supports_pointer_lock() {
+        return false;
+    }
     web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.pointer_lock_element())
@@ -281,6 +306,12 @@ fn apply_mouse_look(
     #[cfg(target_arch = "wasm32")]
     {
         let _ = ignore_motion_timer;
+        if !wasm_supports_pointer_lock() {
+            player.mouse_locked = false;
+            player.dragging = false;
+            player.last_mouse = None;
+            return;
+        }
         if locked {
             let _ = window.set_cursor_grab(CursorGrabMode::Locked);
             if is_wasm_pointer_locked() {
@@ -291,9 +322,9 @@ fn apply_mouse_look(
                 player.mouse_locked = false;
             }
         } else {
-            let _ = window.set_cursor_grab(CursorGrabMode::None);
-            if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-                if doc.pointer_lock_element().is_some() {
+            if is_wasm_pointer_locked() {
+                let _ = window.set_cursor_grab(CursorGrabMode::None);
+                if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
                     doc.exit_pointer_lock();
                 }
             }
@@ -792,7 +823,7 @@ impl App {
         } else {
             62.0
         };
-        let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, 0.15, 340.0);
+        let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, 0.06, 340.0);
 
         let (cam_pos, view) = if !self.state.started {
             let orbit = t * 0.09 + 0.55;

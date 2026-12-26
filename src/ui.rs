@@ -109,7 +109,7 @@ fn draw_title_overlay(ctx: &egui::Context, state: &GameState, actions: &mut UiAc
     let compact = sw < 640.0 || sh < 520.0;
     let margin_x = if compact { 20 } else { 44 };
     let margin_y = if compact { 18 } else { 34 };
-    let max_w = (sw - 28.0).clamp(240.0, 520.0);
+    let max_w = (sw - margin_x as f32 * 2.0 - 24.0).clamp(210.0, 520.0);
 
     egui::Area::new("title_overlay".into())
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -122,7 +122,7 @@ fn draw_title_overlay(ctx: &egui::Context, state: &GameState, actions: &mut UiAc
                 .show(ui, |ui| {
                     ui.set_max_width(max_w);
                     egui::ScrollArea::vertical()
-                        .max_height((sh - 48.0).max(200.0))
+                        .max_height((sh - margin_y as f32 * 2.0 - 24.0).max(180.0))
                         .show(ui, |ui| {
                             ui.vertical_centered(|ui| {
                                 paint_diamond_star(ui, if compact { 24.0 } else { 30.0 }, AMBER);
@@ -351,7 +351,7 @@ fn draw_hud(
     // Phonograph visual wax-cylinder contour strip (no raw note-name spoilers!)
     if let Some((_, active_idx)) = state.melody_strip {
         egui::Area::new("melody_strip".into())
-            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 72.0))
+            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, if compact { 88.0 } else { 72.0 }))
             .show(ctx, |ui| {
                 Frame::new()
                     .fill(MAHOGANY)
@@ -396,8 +396,15 @@ fn draw_hud(
     // Toast notification (comfortably above bottom controls hint strip / thumbstick)
     if let Some((msg, _)) = &state.toast {
         let max_toast_w = (sw - 28.0).clamp(200.0, 560.0);
+        let toast_y = if touch_mode && sh < 500.0 {
+            -16.0
+        } else if touch_mode {
+            -156.0
+        } else {
+            -56.0
+        };
         egui::Area::new("toast_bar".into())
-            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, if touch_mode { -156.0 } else { -56.0 }))
+            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, toast_y))
             .show(ctx, |ui| {
                 Frame::new()
                     .fill(Color32::from_rgba_premultiplied(32, 20, 12, 238))
@@ -505,8 +512,8 @@ fn draw_journal_modal(
 ) {
     let screen = ctx.screen_rect();
     let (sw, sh) = (screen.width(), screen.height());
-    let modal_w = (sw - 18.0).clamp(260.0, 740.0);
-    let modal_h = (sh - 24.0).clamp(260.0, 500.0);
+    let modal_w = (sw - 36.0).clamp(240.0, 740.0);
+    let modal_h = (sh - 76.0).clamp(200.0, 500.0);
     let compact = modal_w < 600.0;
 
     egui::Window::new("Artificer's Field Journal")
@@ -540,12 +547,12 @@ fn draw_journal_modal(
                 {
                     state.modal = ActiveModal::Journal { tab: JournalTab::Page(5) };
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(if compact { "Close" } else { "Close [Esc]" }).clicked() {
-                        state.modal = ActiveModal::None;
-                        actions.modal_closed_by_click = true;
-                    }
-                });
+                let close_btn = egui::Button::new(if compact { "Close" } else { "Close [Esc]" })
+                    .min_size(Vec2::new(72.0, 32.0));
+                if ui.add(close_btn).clicked() {
+                    state.modal = ActiveModal::None;
+                    actions.modal_closed_by_click = true;
+                }
             });
             ui.separator();
 
@@ -693,9 +700,9 @@ fn draw_island_map_painter(
 
 fn draw_spyglass_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut UiActions) {
     let screen = ctx.screen_rect();
-    let modal_w = (screen.width() - 20.0).clamp(250.0, 430.0);
-    let modal_h = (screen.height() - 24.0).clamp(270.0, 460.0);
-    let lens_sz = (modal_w - 48.0).min(modal_h - 135.0).clamp(160.0, 320.0);
+    let modal_w = (screen.width() - 36.0).clamp(240.0, 430.0);
+    let modal_h = (screen.height() - 76.0).clamp(220.0, 460.0);
+    let lens_sz = (modal_w - 48.0).min(modal_h - 135.0).clamp(140.0, 320.0);
     let scale = lens_sz / 320.0;
 
     egui::Window::new("Brass Celestial Spyglass")
@@ -764,7 +771,7 @@ fn draw_spyglass_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut
                 ui.add_space(6.0);
                 ui.label(RichText::new("Three wanderers held fixed against the dusk.").italics().size(12.5).color(BRASS_LIGHT));
                 ui.add_space(8.0);
-                if ui.button("Step Back from Spyglass").clicked() {
+                if ui.add(egui::Button::new("Step Back from Spyglass").min_size(Vec2::new(72.0, 32.0))).clicked() {
                     state.modal = ActiveModal::None;
                     actions.modal_closed_by_click = true;
                 }
@@ -774,10 +781,10 @@ fn draw_spyglass_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut
 
 fn draw_telegraph_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut UiActions) {
     let screen = ctx.screen_rect();
-    let modal_w = (screen.width() - 20.0).clamp(250.0, 460.0);
-    let modal_h = (screen.height() - 24.0).clamp(250.0, 380.0);
+    let modal_w = (screen.width() - 36.0).clamp(240.0, 460.0);
+    let modal_h = (screen.height() - 76.0).clamp(210.0, 380.0);
     let canvas_w = (modal_w - 32.0).min(360.0);
-    let canvas_h = (modal_h - 165.0).clamp(130.0, 200.0);
+    let canvas_h = (modal_h - 165.0).clamp(110.0, 200.0);
     let scale = (canvas_h / 200.0).min(canvas_w / 360.0);
 
     egui::Window::new("Harbor Semaphore Telegraph")
@@ -825,7 +832,7 @@ fn draw_telegraph_modal(ctx: &egui::Context, state: &mut GameState, actions: &mu
                 ui.add_space(8.0);
                 ui.label(RichText::new("The brass arms click steadily in the salt wind.").italics().size(12.0).color(BRASS_LIGHT));
                 ui.add_space(10.0);
-                if ui.button("Step Back from Telegraph").clicked() {
+                if ui.add(egui::Button::new("Step Back from Telegraph").min_size(Vec2::new(72.0, 32.0))).clicked() {
                     state.modal = ActiveModal::None;
                     actions.modal_closed_by_click = true;
                 }
@@ -835,8 +842,8 @@ fn draw_telegraph_modal(ctx: &egui::Context, state: &mut GameState, actions: &mu
 
 fn draw_help_modal(ctx: &egui::Context, state: &mut GameState, touch_mode: bool, actions: &mut UiActions) {
     let screen = ctx.screen_rect();
-    let modal_w = (screen.width() - 20.0).clamp(250.0, 600.0);
-    let modal_h = (screen.height() - 24.0).clamp(220.0, 380.0);
+    let modal_w = (screen.width() - 36.0).clamp(240.0, 600.0);
+    let modal_h = (screen.height() - 76.0).clamp(180.0, 380.0);
 
     egui::Window::new("Expedition Guide")
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -859,7 +866,7 @@ fn draw_help_modal(ctx: &egui::Context, state: &mut GameState, touch_mode: bool,
                 ui.add_space(12.0);
                 ui.label(RichText::new(format!("Active GPU Backend: {}", gpu_label(state))).size(11.5).color(BRASS_MID));
                 ui.add_space(14.0);
-                if ui.button("Close").clicked() {
+                if ui.add(egui::Button::new("Close").min_size(Vec2::new(72.0, 32.0))).clicked() {
                     state.modal = ActiveModal::None;
                     actions.modal_closed_by_click = true;
                 }
@@ -869,8 +876,8 @@ fn draw_help_modal(ctx: &egui::Context, state: &mut GameState, touch_mode: bool,
 
 fn draw_victory_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut UiActions) {
     let screen = ctx.screen_rect();
-    let modal_w = (screen.width() - 20.0).clamp(250.0, 520.0);
-    let modal_h = (screen.height() - 24.0).clamp(240.0, 360.0);
+    let modal_w = (screen.width() - 36.0).clamp(240.0, 520.0);
+    let modal_h = (screen.height() - 44.0).clamp(200.0, 360.0);
 
     egui::Window::new("Aetherium Awakened")
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)

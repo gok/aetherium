@@ -265,6 +265,15 @@ mod tests {
             assert!(!ok(vx, vz));
         }
         assert!(ok(0.0, -40.0));
+        assert!(!ok(0.0, -42.0), "Linking Engine core should block");
+
+        // Pavilion solid walls block while entrances remain open
+        assert!(ok(-24.0, 4.0), "Foundry east entrance should be open");
+        assert!(!ok(-41.0, 4.0), "Foundry west wall should block");
+        assert!(ok(24.0, 4.0), "Conservatory west entrance should be open");
+        assert!(!ok(40.1, 4.0), "Conservatory east wall should block");
+        assert!(ok(-16.5, -16.5), "Observatory SE entrance should be open");
+        assert!(!ok(-30.1, -22.0), "Observatory west wall should block");
     }
 
     #[test]
