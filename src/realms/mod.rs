@@ -49,4 +49,36 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn snowball_splatters_on_walls_obstacles_and_ground() {
+        // Clockwork Isle: hit Boiler Foundry west wall, Central Plaza obelisk/spire, and plaza floor
+        let ci = create_realm(RealmId::ClockworkIsle);
+        let wall_hit = ci.collide_snowball(Vec3::new(-38.0, 5.2, 4.0), Vec3::new(-43.0, 5.2, 4.0), false);
+        let (_wp, wn) = wall_hit.expect("expected Foundry west wall hit");
+        assert!((wn.length() - 1.0).abs() < 0.01);
+        assert!(wn.x > 0.5, "Foundry west wall normal should point inward (+X), got {wn:?}");
+
+        let obs_hit = ci.collide_snowball(Vec3::new(0.0, 5.5, 5.0), Vec3::new(0.0, 5.5, 0.5), false);
+        let (_op, on) = obs_hit.expect("expected Central Orrery obstacle hit");
+        assert!((on.length() - 1.0).abs() < 0.01);
+        assert!(on.z > 0.5, "Orrery south side normal should point +Z, got {on:?}");
+
+        let floor_hit = ci.collide_snowball(Vec3::new(6.0, 4.5, 2.0), Vec3::new(6.0, 3.8, 2.0), false);
+        let (_fp, fn_) = floor_hit.expect("expected Central Plaza floor hit");
+        assert!((fn_.length() - 1.0).abs() < 0.01);
+        assert!(fn_.y > 0.9, "Plaza floor normal should point +Y, got {fn_:?}");
+
+        // Solaris Sun-Atoll: hit Golden Sun Obelisk and sandstone floor
+        let sa = create_realm(RealmId::SolarisAtoll);
+        let sa_obs = sa.collide_snowball(Vec3::new(0.0, 5.2, 4.0), Vec3::new(0.0, 5.2, 0.5), false);
+        let (_sop, son) = sa_obs.expect("expected Golden Obelisk hit");
+        assert!((son.length() - 1.0).abs() < 0.01);
+        assert!(son.z > 0.5, "Obelisk south side normal should point +Z, got {son:?}");
+
+        let sa_floor = sa.collide_snowball(Vec3::new(6.0, 4.4, 2.0), Vec3::new(6.0, 3.6, 2.0), false);
+        let (_sfp, sfn) = sa_floor.expect("expected Sun-Dial Plaza floor hit");
+        assert!((sfn.length() - 1.0).abs() < 0.01);
+        assert!(sfn.y > 0.9, "Sandstone floor normal should point +Y, got {sfn:?}");
+    }
 }

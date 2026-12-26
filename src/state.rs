@@ -73,6 +73,24 @@ pub struct Snowball {
     pub age: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct SnowSplat {
+    pub pos: glam::Vec3,
+    pub normal: glam::Vec3,
+    pub age: f32,
+    pub radius: f32,
+    pub seed: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SnowParticle {
+    pub pos: glam::Vec3,
+    pub vel: glam::Vec3,
+    pub age: f32,
+    pub life: f32,
+    pub size: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Daguerreotype {
     pub title: String,
@@ -576,6 +594,8 @@ pub struct GameState {
     pub train_angle: f32,
     pub pneumatic_timer: f32,
     pub snowballs: Vec<Snowball>,
+    pub snow_splats: Vec<SnowSplat>,
+    pub snow_particles: Vec<SnowParticle>,
     pub splash_pos: Option<(glam::Vec3, f32)>,
     pub shutter_flash: f32,
     pub gallery: Vec<Daguerreotype>,
@@ -682,6 +702,8 @@ impl GameState {
             train_angle: 0.0,
             pneumatic_timer: 0.0,
             snowballs: Vec::new(),
+            snow_splats: Vec::new(),
+            snow_particles: Vec::new(),
             splash_pos: None,
             shutter_flash: 0.0,
             gallery: Vec::new(),

@@ -1105,14 +1105,8 @@ impl Realm for SolarisAtollRealm {
             }
         }
 
-        // Flying snowballs/sand-spheres & dust/splash ring
-        for sb in &state.snowballs {
-            draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(sb.pos.x, sb.pos.y, sb.pos.z, 0.18, 0.18, 0.18)).color(0.95, 0.88, 0.72, 1.0).no_shadow());
-        }
-        if let Some((sp, life)) = state.splash_pos {
-            let r = 0.4 + (1.0 - life) * 2.4;
-            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::White, trr(sp.x, 0.25, sp.z, Quat::from_rotation_x(FRAC_PI_2), r, 0.08, r)).color(0.75, 0.96, 1.0, life).unlit());
-        }
+        // In-flight snowballs/sand-spheres, surface splatters, burst puffs & splash ring
+        crate::realm::push_snowball_fx_draws(&mut draws, state, [0.95, 0.89, 0.76]);
 
         (frame, draws)
     }
@@ -1224,6 +1218,17 @@ impl Realm for SolarisAtollRealm {
             None,
             Some(Vec3::new(15.2, 4.1, 27.6)),
             Some(Vec3::new(-4.2, 5.4, 9.6)),
+        )
+    }
+
+    fn collide_snowball(&self, prev: Vec3, next: Vec3, bridge_lowered: bool) -> Option<(Vec3, Vec3)> {
+        crate::realm::collide_snowball_geometry(
+            prev,
+            next,
+            |x, z| solaris_terrain_height(x, z, bridge_lowered),
+            &self.obstacles,
+            &[],
+            &self.interactables,
         )
     }
 }

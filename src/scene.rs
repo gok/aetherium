@@ -3468,14 +3468,8 @@ impl WorldScene {
         for &(ox, oy, oz, r) in &[(0.0_f32, 0.16_f32, 0.0_f32, 0.30_f32), (-0.22, 0.12, 0.16, 0.24), (0.20, 0.12, 0.14, 0.24), (0.04, 0.32, 0.08, 0.22)] {
             draws.push(hl(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(2.6 + ox, sb_y + oy, 20.6 + oz, r, r, r)).color(0.92, 0.96, 1.0, 1.0).pbr(0.0, 0.72).no_shadow(), InteractAction::ThrowSnowball));
         }
-        for sb in &state.snowballs {
-            draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(sb.pos.x, sb.pos.y, sb.pos.z, 0.20, 0.20, 0.20)).color(0.95, 0.98, 1.0, 1.0).emissive(0.8, 0.9, 1.0, 0.25).no_shadow());
-        }
-        if let Some((sp, rem)) = state.splash_pos {
-            let u = (1.0 - rem / 0.9).clamp(0.0, 1.0);
-            let r = 0.4 + u * 2.4;
-            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::White, tr(sp.x, 0.22, sp.z, r, 0.35, r)).color(0.92, 0.97, 1.0, (1.0 - u) * 0.85).emissive(0.85, 0.94, 1.0, 1.1 * (1.0 - u)).unlit().translucent());
-        }
+        // In-flight snowballs, surface splatter decals, burst puffs & ocean splash ring
+        crate::realm::push_snowball_fx_draws(&mut draws, state, [0.95, 0.98, 1.0]);
 
         // Conservatory Harmonic Timbre Stop + Plaza Phonograph Wax Cylinder Rack
         draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(31.4, 4.60, -0.4, 0.28, 1.05, 0.28)).pbr(0.86, 0.22).no_shadow());

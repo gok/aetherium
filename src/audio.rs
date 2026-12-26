@@ -1067,6 +1067,30 @@ pub fn synth_snowball_splash() -> Vec<f32> {
     buf
 }
 
+pub fn synth_snowball_splat() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 0.18) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let mut rng = SimpleRng(13579);
+    let mut lp = 0.0_f32;
+    let mut prev = 0.0_f32;
+    let mut ph = 0.0_f32;
+    for (i, s) in buf.iter_mut().enumerate() {
+        let t = i as f32 / sr;
+        let u = i as f32 / n as f32;
+        let freq = 115.0 + (44.0 - 115.0) * u.sqrt();
+        ph += TAU * freq / sr;
+        let thud = ph.sin() * (t / 0.004).min(1.0) * (-t * 22.0).exp() * 0.34;
+        let white = rng.next_signed();
+        lp += (white - lp) * 0.42;
+        let bp = lp - prev;
+        prev = lp;
+        let crunch = bp * (t / 0.006).min(1.0) * (1.0 - u).powf(1.9) * 0.58;
+        *s = (thud + crunch).clamp(-0.9, 0.9);
+    }
+    buf
+}
+
 pub fn synth_camera_shutter() -> Vec<f32> {
     let sr = SAMPLE_RATE as f32;
     let n = (sr * 0.28) as usize;
@@ -1478,6 +1502,7 @@ impl AudioEngine {
     pub fn play_pneumatic_whoosh(&mut self) { self.play_samples(synth_pneumatic_whoosh()); }
     pub fn play_snowball_throw(&mut self) { self.play_samples(synth_snowball_throw()); }
     pub fn play_snowball_splash(&mut self) { self.play_samples(synth_snowball_splash()); }
+    pub fn play_snowball_splat(&mut self) { self.play_samples(synth_snowball_splat()); }
     pub fn play_camera_shutter(&mut self) { self.play_samples(synth_camera_shutter()); }
     pub fn play_weather_chime(&mut self) { self.play_samples(synth_weather_chime()); }
     pub fn play_lever(&mut self) { self.play_samples(synth_lever()); }
@@ -1550,7 +1575,7 @@ mod tests {
 
     #[test]
     fn ambient_and_interactive_sfx_synthesize_cleanly() {
-        let tracks: [(&str, Vec<f32>); 26] = [
+        let tracks: [(&str, Vec<f32>); 27] = [
             ("foot_wood", synth_footstep_surface(crate::world::SurfaceKind::Wood)),
             ("foot_grate", synth_footstep_surface(crate::world::SurfaceKind::IronGrate)),
             ("foot_snow", synth_footstep_surface(crate::world::SurfaceKind::SnowStone)),
@@ -1576,6 +1601,7 @@ mod tests {
             ("pneumatic_whoosh", synth_pneumatic_whoosh()),
             ("snowball_throw", synth_snowball_throw()),
             ("snowball_splash", synth_snowball_splash()),
+            ("snowball_splat", synth_snowball_splat()),
             ("camera_shutter", synth_camera_shutter()),
         ];
         for (name, buf) in tracks {

@@ -30,7 +30,7 @@ use realm::{Realm, RealmId};
 use renderer::{MeshId, Renderer};
 use state::{
     ActiveModal, Daguerreotype, GameState, InteractAction, JournalTab, PendingMelody, RideState,
-    Snowball, COMPASS_LABELS, CYLINDER_META, ORGAN_NOTES, ORGAN_TIMBRES,
+    SnowParticle, SnowSplat, Snowball, COMPASS_LABELS, CYLINDER_META, ORGAN_NOTES, ORGAN_TIMBRES,
 };
 use textures::{
     render_astrolabe_readout_rgba, render_beacon_seal_rgba, render_chronometer_dial_rgba,
@@ -1260,45 +1260,104 @@ impl App {
             }
         }
 
-        // Step flying snowballs and fun target interactions
+        // Step flying snowballs, surface splatter decals, and burst puff particles
         let (t_snow, t_bell, t_owl) = self.realm.snowball_targets();
         let mut keep_snowballs = Vec::with_capacity(self.state.snowballs.len());
         let mut hit_snowman = false;
         let mut hit_bell = false;
         let mut hit_owl = false;
+        let mut splat_hit = false;
         let mut splash_at: Option<Vec3> = None;
+        let spawn_burst = |particles: &mut Vec<SnowParticle>, pos: Vec3, norm: Vec3, seed_base: f32| {
+            let n = norm.normalize_or_zero();
+            let n = if n.length_squared() < 1e-6 { Vec3::Y } else { n };
+            let ref_up = if n.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
+            let t1 = n.cross(ref_up).normalize();
+            let t2 = n.cross(t1).normalize();
+            for i in 0..7 {
+                if particles.len() >= 64 {
+                    particles.remove(0);
+                }
+                let ang = seed_base * 6.283 + i as f32 * (std::f32::consts::TAU / 7.0);
+                let spread = 1.4 + ((seed_base * 11.3 + i as f32 * 2.7).sin() * 0.5 + 0.5) * 2.4;
+                let fwd = 1.6 + ((seed_base * 7.1 + i as f32 * 1.9).cos() * 0.5 + 0.5) * 2.1;
+                let vel = n * fwd + (t1 * ang.cos() + t2 * ang.sin()) * spread + Vec3::Y * 1.1;
+                particles.push(SnowParticle {
+                    pos: pos + n * 0.08,
+                    vel,
+                    age: 0.0,
+                    life: 0.36 + (i as f32 * 0.045),
+                    size: 0.065 + ((i % 3) as f32) * 0.022,
+                });
+            }
+        };
+        let mut splat_seed = (t * 7.31).fract();
         for mut sb in std::mem::take(&mut self.state.snowballs) {
+            let prev = sb.pos;
             sb.age += dt;
             sb.vel.y -= 14.5 * dt;
             sb.pos += sb.vel * dt;
+            splat_seed = (splat_seed + 0.371).fract();
             if let Some(sp) = t_snow {
                 if (sb.pos.x - sp.x).hypot(sb.pos.z - sp.z) < 1.4 && (sb.pos.y - sp.y).abs() < 1.8 {
                     hit_snowman = true;
+                    spawn_burst(&mut self.state.snow_particles, sb.pos, (prev - sb.pos).normalize_or_zero(), splat_seed);
                     continue;
                 }
             }
             if let Some(bp) = t_bell {
                 if sb.pos.distance(bp) < 1.3 {
                     hit_bell = true;
+                    spawn_burst(&mut self.state.snow_particles, sb.pos, (prev - sb.pos).normalize_or_zero(), splat_seed);
                     continue;
                 }
             }
             if let Some(op) = t_owl {
                 if sb.pos.distance(op) < 0.95 {
                     hit_owl = true;
+                    spawn_burst(&mut self.state.snow_particles, sb.pos, (prev - sb.pos).normalize_or_zero(), splat_seed);
                     continue;
                 }
             }
-            if sb.pos.y <= 0.15 {
-                splash_at = Some(Vec3::new(sb.pos.x, 0.2, sb.pos.z));
+            if let Some((hit_pos, norm)) = self.realm.collide_snowball(prev, sb.pos, bridge_lowered) {
+                if self.state.snow_splats.len() >= 32 {
+                    self.state.snow_splats.remove(0);
+                }
+                self.state.snow_splats.push(SnowSplat {
+                    pos: hit_pos,
+                    normal: norm,
+                    age: 0.0,
+                    radius: 0.34 + splat_seed * 0.14,
+                    seed: splat_seed,
+                });
+                spawn_burst(&mut self.state.snow_particles, hit_pos, norm, splat_seed);
+                splat_hit = true;
                 continue;
             }
-            let ground = self.realm.terrain_height(sb.pos.x, sb.pos.z, self.state.bridge_lowered);
-            if sb.pos.y > ground && sb.age <= 4.5 {
+            if sb.pos.y <= 0.15 {
+                let sp = Vec3::new(sb.pos.x, 0.2, sb.pos.z);
+                splash_at = Some(sp);
+                spawn_burst(&mut self.state.snow_particles, sp, Vec3::Y, splat_seed);
+                continue;
+            }
+            if sb.age <= 4.5 {
                 keep_snowballs.push(sb);
             }
         }
         self.state.snowballs = keep_snowballs;
+        for splat in &mut self.state.snow_splats {
+            splat.age += dt;
+        }
+        self.state.snow_splats.retain(|s| s.age < 24.0);
+        for p in &mut self.state.snow_particles {
+            p.age += dt;
+            p.vel.y -= 14.0 * dt;
+            p.pos += p.vel * dt;
+        }
+        self.state.snow_particles.retain(|p| p.age < p.life);
+        if splat_hit {
+            self.audio.play_snowball_splat();
+        }
         if hit_snowman {
             self.state.snowman_tip_timer = 1.6;
             self.audio.play_sleigh_bells();

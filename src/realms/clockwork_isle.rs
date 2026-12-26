@@ -184,4 +184,15 @@ impl Realm for ClockworkIsleRealm {
             Some(Vec3::new(-4.2, 5.5, 10.6)),
         )
     }
+
+    fn collide_snowball(&self, prev: Vec3, next: Vec3, bridge_lowered: bool) -> Option<(Vec3, Vec3)> {
+        crate::realm::collide_snowball_geometry(
+            prev,
+            next,
+            |x, z| get_terrain_height(x, z, bridge_lowered),
+            &self.scene.obstacles,
+            &self.scene.walls,
+            &self.scene.interactables,
+        )
+    }
 }
