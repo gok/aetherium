@@ -320,10 +320,10 @@ fn ray_aabb(orig: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
             }
         }
     }
-    if tmax < 0.0 {
-        None
+    if tmin >= 0.0 {
+        Some(tmin)
     } else {
-        Some(if tmin >= 0.0 { tmin } else { tmax })
+        None
     }
 }
 

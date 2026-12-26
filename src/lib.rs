@@ -185,6 +185,7 @@ pub struct App {
     return_to_mouse_look: bool,
     ignore_motion_timer: f32,
     suppress_click_interact_timer: f32,
+    ride_board_cooldown: f32,
     suppress_next_egui_release: bool,
     touch_mode: bool,
     move_touch_id: Option<u64>,
@@ -429,6 +430,7 @@ impl App {
             return_to_mouse_look: false,
             ignore_motion_timer: 0.0,
             suppress_click_interact_timer: 0.0,
+            ride_board_cooldown: 0.0,
             suppress_next_egui_release: false,
             touch_mode,
             move_touch_id: None,
@@ -497,6 +499,8 @@ impl App {
         }
         let ride = self.state.ride;
         self.state.ride = RideState::Walking;
+        self.ride_board_cooldown = 0.85;
+        self.player.hovered_idx = None;
         let (pos, msg) = self.realm.disembark_pose(ride, self.state.bridge_lowered);
         self.player.pos = pos;
         self.audio.play_footstep_surface(world::SurfaceKind::Wood);
@@ -909,12 +913,18 @@ impl App {
                 );
             }
             InteractAction::BoardCableway(side) => {
+                if self.ride_board_cooldown > 0.0 {
+                    return;
+                }
                 let (progress, dir) = if side == 0 { (0.04, 1.0) } else { (0.96, -1.0) };
                 self.state.ride = RideState::Cableway { progress, dir };
                 self.audio.play_lever();
                 self.state.show_toast("Aboard the Aerial Cableway — look around, press Esc / B to disembark.", 4.0);
             }
             InteractAction::BoardSteamSkiff => {
+                if self.ride_board_cooldown > 0.0 {
+                    return;
+                }
                 self.state.ride = RideState::SkiffCruise { progress: 0.0 };
                 self.audio.play_harbor_whistle();
                 self.gamepad.trigger_rumble(450, 0.35, 0.55);
@@ -1093,6 +1103,9 @@ impl App {
         }
         if self.suppress_click_interact_timer > 0.0 {
             self.suppress_click_interact_timer = (self.suppress_click_interact_timer - dt).max(0.0);
+        }
+        if self.ride_board_cooldown > 0.0 {
+            self.ride_board_cooldown = (self.ride_board_cooldown - dt).max(0.0);
         }
         self.sync_wasm_pointer_lock();
         let gp = self.gamepad.poll();

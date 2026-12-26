@@ -81,4 +81,43 @@ mod tests {
         assert!((sfn.length() - 1.0).abs() < 0.01);
         assert!(sfn.y > 0.9, "Sandstone floor normal should point +Y, got {sfn:?}");
     }
+
+    #[test]
+    fn cableway_disembark_stays_clear_of_boarding_posts() {
+        use crate::player::PlayerController;
+        use crate::state::{InteractAction, RideState};
+
+        let ci = create_realm(RealmId::ClockworkIsle);
+        let (west_pos, _) = ci.disembark_pose(RideState::Cableway { progress: 0.0, dir: -1.0 }, false);
+        let (east_pos, _) = ci.disembark_pose(RideState::Cableway { progress: 1.0, dir: 1.0 }, false);
+        assert!(ci.is_walkable(west_pos.x, west_pos.z, false), "west disembark should be walkable: {west_pos:?}");
+        assert!(ci.is_walkable(east_pos.x, east_pos.z, false), "east disembark should be walkable: {east_pos:?}");
+
+        let posts: Vec<Vec3> = ci
+            .interactables()
+            .iter()
+            .filter(|i| matches!(i.action, InteractAction::BoardCableway(_)))
+            .map(|i| (i.min + i.max) * 0.5)
+            .collect();
+        assert_eq!(posts.len(), 2);
+        for p in &posts {
+            assert!((west_pos.x - p.x).hypot(west_pos.z - p.z) >= 2.0, "west disembark too close to post {p:?}");
+            assert!((east_pos.x - p.x).hypot(east_pos.z - p.z) >= 2.0, "east disembark too close to post {p:?}");
+        }
+
+        // Looking from west disembark toward the Observatory astrolabe console must NOT hover BoardCableway(0)
+        let mut player = PlayerController::new();
+        let look = (Vec3::new(-18.8, 7.6, -18.8) - west_pos).normalize();
+        player.pos = west_pos - Vec3::Y * 0.0;
+        player.yaw = (-look.x).atan2(-look.z);
+        player.pitch = look.y.clamp(-1.0, 1.0).asin();
+        let vp = Mat4::perspective_rh(62.0_f32.to_radians(), 16.0 / 9.0, 0.06, 340.0) * player.view_matrix();
+        player.update_hover(ci.interactables(), vp, 1280.0, 720.0, true);
+        if let Some(idx) = player.hovered_idx {
+            assert!(
+                !matches!(ci.interactables()[idx].action, InteractAction::BoardCableway(_)),
+                "expected not to hover cableway when looking at Observatory astrolabe"
+            );
+        }
+    }
 }

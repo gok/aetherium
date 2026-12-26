@@ -158,11 +158,11 @@ impl Realm for ClockworkIsleRealm {
         match ride {
             RideState::Cableway { progress, .. } => {
                 if progress < 0.5 {
-                    let y = get_terrain_height(-15.0, -18.2, bridge_lowered);
-                    (Vec3::new(-15.0, y + 1.75, -18.2), "Stepped off the gondola onto the Observatory Terrace.")
+                    let y = get_terrain_height(-16.4, -17.0, bridge_lowered);
+                    (Vec3::new(-16.4, y + 1.75, -17.0), "Stepped off the gondola onto the Observatory Terrace.")
                 } else {
-                    let y = get_terrain_height(15.6, -18.0, bridge_lowered);
-                    (Vec3::new(15.6, y + 1.75, -18.0), "Stepped off the gondola onto the Artificer's Lookout.")
+                    let y = get_terrain_height(16.0, -17.2, bridge_lowered);
+                    (Vec3::new(16.0, y + 1.75, -17.2), "Stepped off the gondola onto the Artificer's Lookout.")
                 }
             }
             RideState::SkiffCruise { .. } => {

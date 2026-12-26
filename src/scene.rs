@@ -176,8 +176,8 @@ impl WorldScene {
         // Plaza Weather-Machine, Pneumatic Tube Station & Cableway boarding posts
         add(-9.2, -6.2, 0.72);
         add(9.4, -5.8, 0.72);
-        add(-14.8, -18.8, 0.50);
-        add(15.6, -18.4, 0.50);
+        add(-14.2, -17.8, 0.44);
+        add(13.8, -18.2, 0.44);
         // Welcome Arch plinths, semaphore post, and pier cargo crates/barrels
         add(-3.3, 22.2, 0.72);
         add(3.3, 22.2, 0.72);
@@ -525,12 +525,12 @@ impl WorldScene {
             Vec3::new(0.85, 0.85, 0.85), "Frosty Snowball Pile", "Toss snowball",
         ));
         self.interactables.push(Interactable::from_center(
-            InteractAction::BoardCableway(0), Vec3::new(-14.8, 7.6, -18.8),
-            Vec3::new(0.8, 1.2, 0.8), "Aerial Cableway (Observatory)", "Board gondola",
+            InteractAction::BoardCableway(0), Vec3::new(-14.2, 7.4, -17.8),
+            Vec3::new(0.44, 0.85, 0.44), "Aerial Cableway (Observatory)", "Board gondola",
         ));
         self.interactables.push(Interactable::from_center(
-            InteractAction::BoardCableway(1), Vec3::new(15.6, 6.6, -18.4),
-            Vec3::new(0.8, 1.2, 0.8), "Aerial Cableway (Lookout)", "Board gondola",
+            InteractAction::BoardCableway(1), Vec3::new(13.8, 6.4, -18.2),
+            Vec3::new(0.44, 0.85, 0.44), "Aerial Cableway (Lookout)", "Board gondola",
         ));
         self.interactables.push(Interactable::from_center(
             InteractAction::BoardSteamSkiff, Vec3::new(-2.85, 2.35, 31.5),
@@ -2969,11 +2969,11 @@ impl WorldScene {
         let sh_base = cab_a.lerp(cab_b, u_sh);
         let sh_pos = Vec3::new(sh_base.x, sh_base.y - cab_sag * (1.0 - 4.0 * x_loc * x_loc), sh_base.z);
         let sh_m = Mat4::from_rotation_translation(Quat::from_rotation_y(cab_yaw), sh_pos);
-        // Boarding posts at Observatory & Lookout stations
-        draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(-14.8, 7.25, -18.8, 0.22, 1.4, 0.22)).pbr(0.86, 0.22).no_shadow(), InteractAction::BoardCableway(0)));
-        draws.push(hl(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(-14.8, 8.05, -18.8, 0.24, 0.24, 0.24)).color(0.38, 0.84, 1.0, 1.0).emissive(0.32, 0.78, 1.0, 2.1).unlit().no_shadow(), InteractAction::BoardCableway(0)));
-        draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(15.6, 6.25, -18.4, 0.22, 1.4, 0.22)).pbr(0.86, 0.22).no_shadow(), InteractAction::BoardCableway(1)));
-        draws.push(hl(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(15.6, 7.05, -18.4, 0.24, 0.24, 0.24)).color(0.38, 0.84, 1.0, 1.0).emissive(0.32, 0.78, 1.0, 2.1).unlit().no_shadow(), InteractAction::BoardCableway(1)));
+        // Boarding posts at Observatory & Lookout stations (kept well clear of astrolabe & disembark points)
+        draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(-14.2, 7.25, -17.8, 0.22, 1.4, 0.22)).pbr(0.86, 0.22).no_shadow(), InteractAction::BoardCableway(0)));
+        draws.push(hl(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(-14.2, 8.05, -17.8, 0.24, 0.24, 0.24)).color(0.38, 0.84, 1.0, 1.0).emissive(0.32, 0.78, 1.0, 2.1).unlit().no_shadow(), InteractAction::BoardCableway(0)));
+        draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(13.8, 6.25, -18.2, 0.22, 1.4, 0.22)).pbr(0.86, 0.22).no_shadow(), InteractAction::BoardCableway(1)));
+        draws.push(hl(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(13.8, 7.05, -18.2, 0.24, 0.24, 0.24)).color(0.38, 0.84, 1.0, 1.0).emissive(0.32, 0.78, 1.0, 2.1).unlit().no_shadow(), InteractAction::BoardCableway(1)));
         for tx in [-0.45_f32, 0.45_f32] {
             draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, sh_m * trr(tx, 0.10, 0.0, Quat::from_rotation_z(t * 2.4), 0.34, 0.34, 0.20)).pbr(0.86, 0.22));
         }
