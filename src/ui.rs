@@ -19,6 +19,7 @@ pub struct UiActions {
     pub start_clicked: bool,
     pub restart_clicked: bool,
     pub toggle_mute: bool,
+    pub toggle_lantern: bool,
     pub modal_closed_by_click: bool,
     pub interact_clicked: bool,
 }
@@ -80,7 +81,7 @@ pub fn draw_ui(
         return actions;
     }
 
-    draw_hud(ctx, state, player_pos, hovered, mouse_locked, touch_mode, touch_move, &mut actions);
+    draw_hud(ctx, state, player_pos, player_yaw, hovered, mouse_locked, touch_mode, touch_move, &mut actions);
 
     if !matches!(state.modal, ActiveModal::None) {
         let dim = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, "modal_backdrop".into()));
@@ -165,6 +166,7 @@ fn draw_hud(
     ctx: &egui::Context,
     state: &mut GameState,
     player_pos: glam::Vec3,
+    player_yaw: f32,
     hovered: Option<&Interactable>,
     mouse_locked: bool,
     touch_mode: bool,
@@ -243,6 +245,16 @@ fn draw_hud(
                         state.modal = ActiveModal::Help;
                     }
                 }
+                let llabel = if compact {
+                    "☀"
+                } else if state.lantern_on {
+                    "Lantern On [F]"
+                } else {
+                    "Lantern [F]"
+                };
+                if hud_button_lit(ui, llabel, compact, state.lantern_on) {
+                    actions.toggle_lantern = true;
+                }
                 let mlabel = if compact {
                     if state.muted { "X" } else { "♪" }
                 } else if state.muted {
@@ -255,6 +267,68 @@ fn draw_hud(
                 }
             });
         });
+
+    // Diegetic Brass Compass Ribbon (top center on desktop, below top HUD on narrow/mobile)
+    if matches!(state.modal, ActiveModal::None) && state.melody_strip.is_none() {
+        let wide = sw >= 960.0;
+        let cw = if wide { 210.0 } else { 156.0 };
+        let ch = if wide { 26.0 } else { 22.0 };
+        let cy = if wide { 15.0 } else { 68.0 };
+        egui::Area::new("brass_compass".into())
+            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, cy))
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(cw, ch), egui::Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(rect, 12.0, Color32::from_rgba_premultiplied(22, 14, 8, 200));
+                p.rect_stroke(rect, 12.0, Stroke::new(1.2_f32, BRASS_MID), egui::StrokeKind::Inside);
+
+                let heading = (-player_yaw).rem_euclid(std::f32::consts::TAU);
+                let half_fov = std::f32::consts::FRAC_PI_2;
+                let inner_w = cw - 20.0;
+                let cx = rect.center().x;
+
+                for k in 0..16 {
+                    let ang = (k as f32 / 16.0) * std::f32::consts::TAU;
+                    let mut diff = ang - heading;
+                    while diff > std::f32::consts::PI { diff -= std::f32::consts::TAU; }
+                    while diff < -std::f32::consts::PI { diff += std::f32::consts::TAU; }
+                    if diff.abs() > half_fov {
+                        continue;
+                    }
+                    let u = diff / half_fov;
+                    let px = cx + u * (inner_w * 0.5);
+                    let edge_fade = (1.0 - (u.abs() - 0.72).max(0.0) / 0.28).clamp(0.0, 1.0);
+                    let alpha = (edge_fade * 235.0) as u8;
+                    if k % 2 == 0 {
+                        let lbl = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][k / 2];
+                        let col = if k == 0 {
+                            Color32::from_rgba_unmultiplied(AMBER.r(), AMBER.g(), AMBER.b(), alpha)
+                        } else {
+                            Color32::from_rgba_unmultiplied(PARCHMENT.r(), PARCHMENT.g(), PARCHMENT.b(), alpha)
+                        };
+                        p.text(
+                            Pos2::new(px, rect.center().y + 1.5),
+                            Align2::CENTER_CENTER,
+                            lbl,
+                            egui::FontId::proportional(if k == 0 { 11.5 } else { 9.5 }),
+                            col,
+                        );
+                    } else {
+                        p.line_segment(
+                            [Pos2::new(px, rect.bottom() - 5.0), Pos2::new(px, rect.bottom() - 1.5)],
+                            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(198, 150, 68, (edge_fade * 145.0) as u8)),
+                        );
+                    }
+                }
+                // Center golden brass lubber triangle
+                let tip = Pos2::new(cx, rect.top() + 5.5);
+                p.add(egui::Shape::convex_polygon(
+                    vec![tip, tip + Vec2::new(-3.8, -4.5), tip + Vec2::new(3.8, -4.5)],
+                    BRASS_LIGHT,
+                    Stroke::NONE,
+                ));
+            });
+    }
 
     // Center brass reticle & unlocked-cursor cue
     if matches!(state.modal, ActiveModal::None) {
@@ -445,9 +519,9 @@ fn draw_hud(
                     .inner_margin(Margin::symmetric(16, 5))
                     .show(ui, |ui| {
                         let hint = if mouse_locked {
-                            "WASD Move  ·  Mouse Look  ·  Click / E Interact  ·  Esc Free Cursor  ·  Shift Run  ·  J/H/M"
+                            "WASD Move  ·  Mouse Look  ·  Click / E Interact  ·  F Lantern  ·  Esc Cursor  ·  Shift Run  ·  J/H/M"
                         } else {
-                            "Click Scene to Look  ·  WASD Move  ·  Click / E Interact  ·  Shift Run  ·  J Journal  ·  H Help  ·  M Audio"
+                            "Click Scene to Look  ·  WASD Move  ·  Click / E Interact  ·  F Lantern  ·  Shift Run  ·  J Journal  ·  H Help  ·  M Audio"
                         };
                         ui.add(
                             egui::Label::new(RichText::new(hint).size(11.5).color(PARCHMENT))
@@ -475,9 +549,20 @@ fn conduit_pill_compact(ui: &mut egui::Ui, label: &str, color: Color32, lit: boo
 }
 
 fn hud_button_sized(ui: &mut egui::Ui, label: &str, compact: bool) -> bool {
-    let btn = egui::Button::new(RichText::new(label).size(if compact { 11.5 } else { 12.5 }).color(PARCHMENT))
-        .fill(Color32::from_rgba_premultiplied(26, 16, 10, 222))
-        .stroke(Stroke::new(1.2_f32, BRASS_MID))
+    hud_button_lit(ui, label, compact, false)
+}
+
+fn hud_button_lit(ui: &mut egui::Ui, label: &str, compact: bool, lit: bool) -> bool {
+    let text_col = if lit { AMBER } else { PARCHMENT };
+    let border_col = if lit { AMBER } else { BRASS_MID };
+    let fill_col = if lit {
+        Color32::from_rgba_premultiplied(52, 34, 14, 232)
+    } else {
+        Color32::from_rgba_premultiplied(26, 16, 10, 222)
+    };
+    let btn = egui::Button::new(RichText::new(label).size(if compact { 11.5 } else { 12.5 }).color(text_col))
+        .fill(fill_col)
+        .stroke(Stroke::new(if lit { 1.6_f32 } else { 1.2_f32 }, border_col))
         .corner_radius(CornerRadius::same(4))
         .min_size(Vec2::new(if compact { 32.0 } else { 72.0 }, if compact { 32.0 } else { 28.0 }));
     ui.add(btn).clicked()
@@ -855,10 +940,10 @@ fn draw_help_modal(ctx: &egui::Context, state: &mut GameState, touch_mode: bool,
                 ui.label(RichText::new("NAVIGATION & INTERACTION").strong().color(BRASS_LIGHT));
                 if touch_mode {
                     ui.label("Left Thumbstick Move · Drag to Look · Tap Objects to Interact");
-                    ui.label("Tap J for Journal & Live Map · ? Help · ♪ Audio");
+                    ui.label("Tap ☀ Lantern · J Journal & Live Map · ? Help · ♪ Audio");
                 } else {
                     ui.label("WASD / Up-Down Move · Shift Brisk Walk · Mouse Look (Click to Lock, Esc to Free)");
-                    ui.label("Click / E Interact · J Journal & Live Map · M Mute · H Help · Esc Close");
+                    ui.label("Click / E Interact · F Storm Lantern · J Journal & Live Map · M Mute · H Help · Esc Close");
                 }
                 ui.add_space(12.0);
                 ui.label(RichText::new("FIELD NOTES").strong().color(BRASS_LIGHT));

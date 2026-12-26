@@ -98,16 +98,57 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         col += vec3<f32>(0.12, 0.14, 0.24) * mw_band * smoothstep(0.32, 0.82, mw_n) * (1.0 - dawn * 0.9);
     }
 
-    // Vivid undulating northern Yule Aurora veil (emerald-teal fading to soft violet)
-    if (h > 0.10 && dawn < 0.98) {
+    // Vivid undulating northern Yule Aurora veil (responds to solved conduits & active Solstice pattern!)
+    let aurora_boost = clamp(frame.fog_color.w, 0.0, 1.0);
+    let yule_mode = frame.sky_color.w;
+    if (h > 0.10 && dawn < 0.99) {
         let north_w = smoothstep(-0.32, 0.68, -dir.z);
         let au_x = dir.x / (h + 0.32);
         let w1 = fbm3(vec2<f32>(au_x * 1.45 + t * 0.032, h * 2.2 - t * 0.018));
         let w2 = fbm3(vec2<f32>(au_x * 2.8 - t * 0.044 + w1 * 0.85, h * 3.1 + 4.1));
         let curtain = smoothstep(0.42, 0.76, w1) * smoothstep(0.36, 0.74, w2);
         let alt_fade = smoothstep(0.10, 0.32, h) * (1.0 - smoothstep(0.68, 0.96, h));
-        let au_col = mix(vec3<f32>(0.16, 0.92, 0.68), vec3<f32>(0.58, 0.36, 0.94), smoothstep(0.30, 0.74, h));
-        col += au_col * curtain * alt_fade * north_w * 0.36 * (1.0 - dawn);
+        var au_col = mix(vec3<f32>(0.16, 0.92, 0.68), vec3<f32>(0.58, 0.36, 0.94), smoothstep(0.30, 0.74, h));
+        if (yule_mode > 0.5) {
+            let pat = i32(yule_mode - 0.5);
+            let wave = 0.5 + 0.5 * sin(au_x * 2.4 - t * 0.75 + h * 3.5);
+            if (pat == 0) {
+                // Solstice Aurora: emerald-teal -> gold -> sapphire
+                let c_mid = mix(vec3<f32>(0.10, 0.96, 0.62), vec3<f32>(0.98, 0.78, 0.24), smoothstep(0.25, 0.75, wave));
+                au_col = mix(c_mid, vec3<f32>(0.18, 0.44, 1.0), smoothstep(0.45, 0.82, h));
+            } else if (pat == 1) {
+                // Jewel Chase: sweeping ruby, emerald, sapphire, gold ribbons
+                let ph = fract(au_x * 0.38 - t * 0.24 + h * 0.35);
+                let c0 = vec3<f32>(1.0, 0.14, 0.18);
+                let c1 = vec3<f32>(0.10, 0.96, 0.36);
+                let c2 = vec3<f32>(0.18, 0.44, 1.0);
+                let c3 = vec3<f32>(1.0, 0.68, 0.14);
+                let seg = ph * 4.0;
+                if (seg < 1.0) {
+                    au_col = mix(c0, c1, seg);
+                } else if (seg < 2.0) {
+                    au_col = mix(c1, c2, seg - 1.0);
+                } else if (seg < 3.0) {
+                    au_col = mix(c2, c3, seg - 2.0);
+                } else {
+                    au_col = mix(c3, c0, seg - 3.0);
+                }
+            } else if (pat == 2) {
+                // Hearth & Holly: warm crimson-gold -> holly emerald
+                au_col = mix(vec3<f32>(0.98, 0.22, 0.16), vec3<f32>(0.12, 0.92, 0.34), smoothstep(0.20, 0.72, wave));
+                au_col = mix(au_col, vec3<f32>(1.0, 0.72, 0.22), smoothstep(0.55, 0.90, h) * 0.65);
+            } else if (pat == 3) {
+                // Starlight Frosted: glacial cyan -> deep sapphire -> silver-white
+                au_col = mix(vec3<f32>(0.18, 0.46, 1.0), vec3<f32>(0.38, 0.94, 1.0), smoothstep(0.22, 0.72, wave));
+                au_col = mix(au_col, vec3<f32>(0.92, 0.96, 1.0), smoothstep(0.58, 0.88, w2) * 0.45);
+            } else {
+                // Clockwork Symphony: rhythmic emerald-gold-violet wave
+                let beat = 0.72 + 0.28 * sin(t * 4.2 - h * 4.0);
+                au_col = mix(vec3<f32>(0.14, 0.94, 0.66), vec3<f32>(0.76, 0.42, 1.0), smoothstep(0.25, 0.78, wave));
+                au_col = mix(au_col, vec3<f32>(1.0, 0.80, 0.28), smoothstep(0.55, 0.92, w1) * 0.55) * beat;
+            }
+        }
+        col += au_col * curtain * alt_fade * north_w * (0.36 + 0.30 * aurora_boost) * (1.0 - dawn * 0.82);
     }
 
     // Occasional shooting star streaking across upper sky every 11s

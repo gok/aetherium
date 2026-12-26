@@ -11,17 +11,299 @@ impl SimpleRng {
 }
 
 pub fn synth_footstep() -> Vec<f32> {
-    let n = (SAMPLE_RATE as f32 * 0.08) as usize;
-    let mut out = Vec::with_capacity(n);
+    synth_footstep_surface(crate::world::SurfaceKind::SnowStone)
+}
+
+pub fn synth_footstep_surface(surface: crate::world::SurfaceKind) -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    match surface {
+        crate::world::SurfaceKind::Wood => {
+            let n = (sr * 0.095) as usize;
+            let mut out = Vec::with_capacity(n);
+            let mut ph1 = 0.0_f32;
+            let mut ph2 = 0.0_f32;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let frac = i as f32 / n as f32;
+                ph1 += TAU * (115.0 * (1.0 - t * 3.5).max(0.55)) / sr;
+                ph2 += TAU * (260.0 * (1.0 - t * 5.0).max(0.60)) / sr;
+                let env = (t / 0.003).min(1.0) * (1.0 - frac).powf(2.4);
+                let click = if t < 0.008 { (1.0 - t / 0.008) * 0.10 } else { 0.0 };
+                out.push(((ph1.sin() * 0.58 + ph2.sin() * 0.34) * env * 0.22 + click).clamp(-0.9, 0.9));
+            }
+            out
+        }
+        crate::world::SurfaceKind::IronGrate => {
+            let n = (sr * 0.14) as usize;
+            let mut out = Vec::with_capacity(n);
+            let mut ph1 = 0.0_f32;
+            let mut ph2 = 0.0_f32;
+            let mut ph3 = 0.0_f32;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                ph1 += TAU * 410.0 / sr;
+                ph2 += TAU * 675.0 / sr;
+                ph3 += TAU * 1120.0 / sr;
+                let atk = (t / 0.002).min(1.0);
+                let s = ph1.sin() * 0.34 * (-t * 24.0).exp()
+                    + ph2.sin() * 0.28 * (-t * 32.0).exp()
+                    + ph3.sin() * 0.18 * (-t * 46.0).exp();
+                out.push((s * atk * 0.32).clamp(-0.9, 0.9));
+            }
+            out
+        }
+        crate::world::SurfaceKind::SnowStone => {
+            let n = (sr * 0.105) as usize;
+            let mut out = Vec::with_capacity(n);
+            let mut rng = SimpleRng(4242);
+            let mut ph = 0.0_f32;
+            let mut lp = 0.0_f32;
+            let mut prev = 0.0_f32;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let frac = i as f32 / n as f32;
+                ph += TAU * (88.0 * (1.0 - t * 6.0).max(0.4)) / sr;
+                let thud = ph.sin() * (1.0 - frac).powi(2) * 0.14;
+                // Band-shaped winter snow crunch
+                let white = rng.next_signed();
+                lp += (white - lp) * 0.38;
+                let bp = lp - prev;
+                prev = lp;
+                let env_c = (t / 0.012).min(1.0) * (1.0 - frac).powf(1.8);
+                out.push((thud + bp * env_c * 0.22).clamp(-0.9, 0.9));
+            }
+            out
+        }
+    }
+}
+
+pub fn synth_owl_hoot() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 1.45) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let mut rng = SimpleRng(8821);
+    // Tiny brass wind-up click at start
+    let click_len = (sr * 0.025) as usize;
+    let mut cph = 0.0_f32;
+    for (i, s) in buf.iter_mut().take(click_len).enumerate() {
+        let t = i as f32 / sr;
+        cph += TAU * (980.0 - t * 8000.0).max(300.0) / sr;
+        *s += cph.sin() * (1.0 - i as f32 / click_len as f32).powi(2) * 0.14;
+    }
+    // Two soft gliding woodwind hoots: (start, dur, f0, f1, amp)
+    for &(start, dur, f0, f1, amp) in &[
+        (0.08_f32, 0.42_f32, 440.0_f32, 392.0_f32, 0.42_f32),
+        (0.62_f32, 0.56_f32, 392.0_f32, 349.23_f32, 0.46_f32),
+    ] {
+        let s_idx = (start * sr) as usize;
+        let len = (dur * sr) as usize;
+        let mut ph = 0.0_f32;
+        for j in 0..len {
+            if s_idx + j >= n {
+                break;
+            }
+            let u = j as f32 / len as f32;
+            let freq = f0 + (f1 - f0) * (u * u * (3.0 - 2.0 * u));
+            ph += TAU * freq / sr;
+            let atk = (u / 0.14).min(1.0);
+            let rel = ((1.0 - u) / 0.30).min(1.0);
+            let env = atk * rel * rel;
+            let breath = rng.next_signed() * 0.035;
+            let wave = ph.sin() * 0.72 + (ph * 2.0).sin() * 0.16 + breath;
+            buf[s_idx + j] += wave * env * amp;
+        }
+    }
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_harbor_whistle() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 3.65) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let mut rng = SimpleRng(31415);
+
+    // 1. Primary Victorian 3-chime brass steam whistle chord (C3 + G3 + D4), 0.0..1.55s
+    let w1_len = (sr * 1.55) as usize;
+    let mut ph = [0.0_f32; 3];
+    let freqs1 = [130.81_f32, 196.00, 293.66];
+    let amps1 = [0.24_f32, 0.20, 0.12];
+    let mut lp = 0.0_f32;
+    for (i, sample) in buf.iter_mut().take(w1_len).enumerate() {
+        let t = i as f32 / sr;
+        let u = i as f32 / w1_len as f32;
+        let scoop = 0.94 + 0.06 * (t / 0.16).min(1.0);
+        let env = (t / 0.09).min(1.0) * ((1.0 - u) / 0.24).clamp(0.0, 1.0).powf(1.4);
+        let mut chord = 0.0_f32;
+        for c in 0..3 {
+            ph[c] += TAU * freqs1[c] * scoop / sr;
+            chord += (ph[c].sin() * 0.76 + (ph[c] * 2.0).sin() * 0.18 + (ph[c] * 3.0).sin() * 0.06) * amps1[c];
+        }
+        let white = rng.next_signed();
+        lp += (white - lp) * 0.22;
+        let steam = (white - lp * 0.5) * 0.10;
+        *sample += (chord + steam) * env;
+    }
+
+    // 2. Answering distant low dirigible airship horn (F2 + C3), 1.95..3.35s
+    let s2 = (sr * 1.95) as usize;
+    let w2_len = (sr * 1.40) as usize;
+    let mut ph2 = [0.0_f32; 2];
+    let freqs2 = [87.31_f32, 130.81];
+    let amps2 = [0.20_f32, 0.12];
+    for j in 0..w2_len {
+        if s2 + j >= n {
+            break;
+        }
+        let t = j as f32 / sr;
+        let u = j as f32 / w2_len as f32;
+        let env = (t / 0.18).min(1.0) * ((1.0 - u) / 0.35).clamp(0.0, 1.0).powf(1.6);
+        let mut horn = 0.0_f32;
+        for c in 0..2 {
+            ph2[c] += TAU * freqs2[c] / sr;
+            horn += (ph2[c].sin() * 0.80 + (ph2[c] * 2.0).sin() * 0.16) * amps2[c];
+        }
+        buf[s2 + j] += horn * env;
+    }
+
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_sleigh_bells() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 0.95) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let hits: &[(f32, f32, f32)] = &[
+        (0.00, 2349.3, 0.22),
+        (0.02, 3136.0, 0.16),
+        (0.05, 3951.1, 0.14),
+        (0.11, 2637.0, 0.22),
+        (0.14, 3520.0, 0.16),
+        (0.17, 4698.6, 0.12),
+        (0.26, 2793.8, 0.24),
+        (0.29, 3729.3, 0.15),
+        (0.32, 4186.0, 0.14),
+        (0.42, 3136.0, 0.20),
+        (0.45, 4434.9, 0.12),
+    ];
+    for &(st, f, vel) in hits {
+        let idx = (st * sr) as usize;
+        let len = (0.36 * sr) as usize;
+        for j in 0..len {
+            if idx + j >= n {
+                break;
+            }
+            let t = j as f32 / sr;
+            let env = (t / 0.002).min(1.0) * (-t * 14.0).exp();
+            let w = (TAU * f * t).sin() * 0.56
+                + (TAU * f * 1.48 * t).sin() * 0.26
+                + (TAU * f * 2.13 * t).sin() * 0.18;
+            buf[idx + j] += w * env * vel;
+        }
+    }
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_lantern_toggle(on: bool) -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 0.34) as usize;
+    let mut out = vec![0.0_f32; n];
+    let mut rng = SimpleRng(if on { 5511 } else { 1155 });
+    // Crisp brass latch click
+    let c_len = (sr * 0.030) as usize;
     let mut ph = 0.0_f32;
-    for i in 0..n {
-        let t = i as f32 / SAMPLE_RATE as f32;
-        let freq = 96.0 * (1.0 - t * 6.5).max(0.35);
-        ph += TAU * freq / SAMPLE_RATE as f32;
-        let env = (1.0 - i as f32 / n as f32).powi(2) * 0.14;
-        out.push(ph.sin() * env);
+    for (i, s) in out.iter_mut().take(c_len).enumerate() {
+        let t = i as f32 / sr;
+        let f = if on { 1250.0 } else { 880.0 } * (1.0 - t * 18.0).max(0.5);
+        ph += TAU * f / sr;
+        *s += ph.sin() * (1.0 - i as f32 / c_len as f32).powi(2) * 0.20;
+    }
+    // Soft flame whoosh or extinguish puff
+    let mut lp = 0.0_f32;
+    for (i, s) in out.iter_mut().enumerate().skip((sr * 0.025) as usize) {
+        let t = (i as f32 / sr) - 0.025;
+        let white = rng.next_signed();
+        lp += (white - lp) * if on { 0.16 } else { 0.09 };
+        let env = (t / 0.035).min(1.0) * (-t * if on { 9.5 } else { 13.0 }).exp();
+        *s = (*s + lp * env * if on { 0.36 } else { 0.24 }).clamp(-0.9, 0.9);
     }
     out
+}
+
+/// Seamless 4.0s winter coastal wind + slow rolling harbor surf loop.
+pub fn synth_ambient_wind_surf() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let dur = 4.0_f32;
+    let n = (sr * dur) as usize;
+    let mut raw = vec![0.0_f32; n];
+    let mut rng = SimpleRng(7331);
+    let mut lp1 = 0.0_f32;
+    let mut lp2 = 0.0_f32;
+    let mut lp_w = 0.0_f32;
+    for (i, sample) in raw.iter_mut().enumerate() {
+        let t = i as f32 / sr;
+        let ph = TAU * (t / dur);
+        let white = rng.next_signed();
+        // Low-passed rolling surf swell
+        lp1 += (white - lp1) * 0.028;
+        lp2 += (lp1 - lp2) * 0.028;
+        let surf_mod = 0.58 + 0.42 * (ph).sin();
+        // Subtle whistling coastal breeze
+        lp_w += (white - lp_w) * 0.14;
+        let breeze = (lp_w - lp1) * (0.45 + 0.35 * (ph * 2.0 + 0.9).sin());
+        *sample = (lp2 * 1.45 * surf_mod + breeze * 0.26).clamp(-0.85, 0.85);
+    }
+    // Crossfade end into start for click-free infinite looping
+    let xf = (sr * 0.15) as usize;
+    let head: Vec<f32> = raw[..xf].to_vec();
+    for i in 0..xf {
+        let u = i as f32 / xf as f32;
+        let j = n - xf + i;
+        raw[j] = raw[j] * (1.0 - u) + head[i] * u;
+    }
+    raw
+}
+
+/// Seamless 4.0s distant boiler hearth rumble + delicate brass escapement tick-tock loop.
+pub fn synth_ambient_clockwork() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let dur = 4.0_f32;
+    let n = (sr * dur) as usize;
+    let mut raw = vec![0.0_f32; n];
+    let mut rng = SimpleRng(9191);
+    let mut lp1 = 0.0_f32;
+    let mut lp2 = 0.0_f32;
+    for (i, sample) in raw.iter_mut().enumerate() {
+        let t = i as f32 / sr;
+        let white = rng.next_signed();
+        lp1 += (white - lp1) * 0.018;
+        lp2 += (lp1 - lp2) * 0.018;
+        let hum = (TAU * 55.0 * t).sin() * 0.065 * (0.85 + 0.15 * (TAU * t / dur).sin());
+        *sample = (lp2 * 1.25 + hum).clamp(-0.85, 0.85);
+    }
+    // 8 delicate evenly-spaced brass escapement tick-tocks across 4.0s (seamless!)
+    for k in 0..8usize {
+        let start = (k as f32 * 0.5 * sr) as usize;
+        let tick_len = (0.022 * sr) as usize;
+        let f_tick = if k % 2 == 0 { 1480.0_f32 } else { 1180.0_f32 };
+        let mut ph = 0.0_f32;
+        for j in 0..tick_len {
+            let idx = (start + j) % n;
+            let u = j as f32 / tick_len as f32;
+            ph += TAU * f_tick / sr;
+            raw[idx] = (raw[idx] + ph.sin() * (1.0 - u).powi(3) * 0.13).clamp(-0.9, 0.9);
+        }
+    }
+    let xf = (sr * 0.15) as usize;
+    let head: Vec<f32> = raw[..xf].to_vec();
+    for i in 0..xf {
+        let u = i as f32 / xf as f32;
+        let j = n - xf + i;
+        raw[j] = raw[j] * (1.0 - u) + head[i] * u;
+    }
+    raw
 }
 
 pub fn synth_lever() -> Vec<f32> {
@@ -444,16 +726,25 @@ pub fn synth_error_clunk() -> Vec<f32> {
 
 pub struct AudioEngine {
     pub muted: bool,
+    ambient_started: bool,
     #[cfg(not(target_arch = "wasm32"))]
     _stream: Option<rodio::OutputStream>,
     #[cfg(not(target_arch = "wasm32"))]
     handle: Option<rodio::OutputStreamHandle>,
     #[cfg(not(target_arch = "wasm32"))]
     music_sink: Option<rodio::Sink>,
+    #[cfg(not(target_arch = "wasm32"))]
+    wind_sink: Option<rodio::Sink>,
+    #[cfg(not(target_arch = "wasm32"))]
+    mech_sink: Option<rodio::Sink>,
     #[cfg(target_arch = "wasm32")]
     ctx: Option<web_sys::AudioContext>,
     #[cfg(target_arch = "wasm32")]
     music_source: Option<web_sys::AudioBufferSourceNode>,
+    #[cfg(target_arch = "wasm32")]
+    wind_gain: Option<web_sys::GainNode>,
+    #[cfg(target_arch = "wasm32")]
+    mech_gain: Option<web_sys::GainNode>,
 }
 
 impl AudioEngine {
@@ -463,17 +754,23 @@ impl AudioEngine {
             match rodio::OutputStream::try_default() {
                 Ok((stream, handle)) => Self {
                     muted: false,
+                    ambient_started: false,
                     _stream: Some(stream),
                     handle: Some(handle),
                     music_sink: None,
+                    wind_sink: None,
+                    mech_sink: None,
                 },
                 Err(e) => {
                     log::warn!("Audio disabled (no output device): {e}");
                     Self {
                         muted: false,
+                        ambient_started: false,
                         _stream: None,
                         handle: None,
                         music_sink: None,
+                        wind_sink: None,
+                        mech_sink: None,
                     }
                 }
             }
@@ -482,8 +779,117 @@ impl AudioEngine {
         {
             Self {
                 muted: false,
+                ambient_started: false,
                 ctx: None,
                 music_source: None,
+                wind_gain: None,
+                mech_gain: None,
+            }
+        }
+    }
+
+    pub fn start_ambient(&mut self) {
+        if self.ambient_started {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use rodio::Source;
+            if let Some(handle) = &self.handle {
+                if let (Ok(ws), Ok(ms)) = (rodio::Sink::try_new(handle), rodio::Sink::try_new(handle)) {
+                    ws.set_volume(0.0);
+                    ms.set_volume(0.0);
+                    ws.append(rodio::buffer::SamplesBuffer::new(1, SAMPLE_RATE, synth_ambient_wind_surf()).repeat_infinite());
+                    ms.append(rodio::buffer::SamplesBuffer::new(1, SAMPLE_RATE, synth_ambient_clockwork()).repeat_infinite());
+                    self.wind_sink = Some(ws);
+                    self.mech_sink = Some(ms);
+                    self.ambient_started = true;
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.unlock();
+            if let Some(ctx) = &self.ctx {
+                let spawn_loop = |samples: Vec<f32>| -> Option<web_sys::GainNode> {
+                    let buf = ctx.create_buffer(1, samples.len() as u32, SAMPLE_RATE as f32).ok()?;
+                    let _ = buf.copy_to_channel(&samples, 0);
+                    let src = ctx.create_buffer_source().ok()?;
+                    src.set_buffer(Some(&buf));
+                    src.set_loop(true);
+                    let gain = ctx.create_gain().ok()?;
+                    gain.gain().set_value(0.0);
+                    let _ = src.connect_with_audio_node(&gain);
+                    let _ = gain.connect_with_audio_node(&ctx.destination());
+                    let _ = src.start();
+                    Some(gain)
+                };
+                if let (Some(wg), Some(mg)) = (
+                    spawn_loop(synth_ambient_wind_surf()),
+                    spawn_loop(synth_ambient_clockwork()),
+                ) {
+                    self.wind_gain = Some(wg);
+                    self.mech_gain = Some(mg);
+                    self.ambient_started = true;
+                }
+            }
+        }
+    }
+
+    pub fn update_ambient(&mut self, player_pos: glam::Vec3, conduits_lit: usize, awakened: bool) {
+        if !self.ambient_started {
+            return;
+        }
+        if self.muted {
+            self.set_ambient_volumes(0.0, 0.0);
+            return;
+        }
+        let x = player_pos.x;
+        let z = player_pos.z;
+        let d_foundry = (x + 32.0).hypot(z - 4.0);
+        let d_cons = (x - 32.0).hypot(z - 4.0);
+        let d_lookout = (x - 20.0).hypot(z + 20.0);
+        let d_plaza = x.hypot(z);
+
+        let mut wind_vol = 0.11_f32;
+        if z > 18.0 || d_lookout < 11.0 || z < -30.0 {
+            wind_vol += 0.08;
+        }
+        if d_foundry < 10.0 || d_cons < 10.0 {
+            wind_vol -= 0.04;
+        }
+        wind_vol = wind_vol.clamp(0.04, 0.22);
+
+        let foundry_mix = (1.0 - (d_foundry / 16.0).clamp(0.0, 1.0)) * 0.125;
+        let plaza_mix = (1.0 - (d_plaza / 15.0).clamp(0.0, 1.0)) * (0.085 + 0.01 * conduits_lit as f32);
+        let mut mech_vol = 0.025_f32 + foundry_mix.max(plaza_mix);
+        if awakened {
+            mech_vol *= 0.80;
+        }
+        mech_vol = mech_vol.clamp(0.0, 0.18);
+
+        self.set_ambient_volumes(wind_vol, mech_vol);
+    }
+
+    fn set_ambient_volumes(&mut self, wind_vol: f32, mech_vol: f32) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(ws) = &self.wind_sink {
+                ws.set_volume(ws.volume() + (wind_vol - ws.volume()) * 0.12);
+            }
+            if let Some(ms) = &self.mech_sink {
+                ms.set_volume(ms.volume() + (mech_vol - ms.volume()) * 0.12);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(wg) = &self.wind_gain {
+                let cur = wg.gain().value();
+                wg.gain().set_value(cur + (wind_vol - cur) * 0.12);
+            }
+            if let Some(mg) = &self.mech_gain {
+                let cur = mg.gain().value();
+                mg.gain().set_value(cur + (mech_vol - cur) * 0.12);
             }
         }
     }
@@ -521,6 +927,24 @@ impl AudioEngine {
         self.muted = muted;
         if muted {
             self.stop_music();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if let Some(ws) = &self.wind_sink {
+                    ws.set_volume(0.0);
+                }
+                if let Some(ms) = &self.mech_sink {
+                    ms.set_volume(0.0);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                if let Some(wg) = &self.wind_gain {
+                    wg.gain().set_value(0.0);
+                }
+                if let Some(mg) = &self.mech_gain {
+                    mg.gain().set_value(0.0);
+                }
+            }
         }
     }
 
@@ -595,6 +1019,13 @@ impl AudioEngine {
     }
 
     pub fn play_footstep(&mut self) { self.play_samples(synth_footstep()); }
+    pub fn play_footstep_surface(&mut self, surface: crate::world::SurfaceKind) {
+        self.play_samples(synth_footstep_surface(surface));
+    }
+    pub fn play_owl_hoot(&mut self) { self.play_samples(synth_owl_hoot()); }
+    pub fn play_harbor_whistle(&mut self) { self.play_samples(synth_harbor_whistle()); }
+    pub fn play_sleigh_bells(&mut self) { self.play_samples(synth_sleigh_bells()); }
+    pub fn play_lantern_toggle(&mut self, on: bool) { self.play_samples(synth_lantern_toggle(on)); }
     pub fn play_lever(&mut self) { self.play_samples(synth_lever()); }
     pub fn play_valve(&mut self, open: bool) { self.play_samples(synth_valve(open)); }
     pub fn play_steam(&mut self) { self.play_samples(synth_steam_hiss()); }
@@ -659,6 +1090,31 @@ mod tests {
                 peak = peak.max(s.abs());
             }
             assert!(peak > 0.08, "{name} peak too quiet: {peak}");
+            assert!(peak <= 1.0, "{name} clipped: {peak}");
+        }
+    }
+
+    #[test]
+    fn ambient_and_interactive_sfx_synthesize_cleanly() {
+        let tracks: [(&str, Vec<f32>); 9] = [
+            ("foot_wood", synth_footstep_surface(crate::world::SurfaceKind::Wood)),
+            ("foot_grate", synth_footstep_surface(crate::world::SurfaceKind::IronGrate)),
+            ("foot_snow", synth_footstep_surface(crate::world::SurfaceKind::SnowStone)),
+            ("owl_hoot", synth_owl_hoot()),
+            ("harbor_whistle", synth_harbor_whistle()),
+            ("sleigh_bells", synth_sleigh_bells()),
+            ("lantern_on", synth_lantern_toggle(true)),
+            ("ambient_wind_surf", synth_ambient_wind_surf()),
+            ("ambient_clockwork", synth_ambient_clockwork()),
+        ];
+        for (name, buf) in tracks {
+            assert!(!buf.is_empty(), "{name} should be non-empty");
+            let mut peak = 0.0_f32;
+            for &s in &buf {
+                assert!(s.is_finite(), "{name} produced non-finite sample");
+                peak = peak.max(s.abs());
+            }
+            assert!(peak > 0.02, "{name} peak too quiet: {peak}");
             assert!(peak <= 1.0, "{name} clipped: {peak}");
         }
     }

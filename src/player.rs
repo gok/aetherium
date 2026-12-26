@@ -18,6 +18,7 @@ pub struct PlayerController {
     pub mouse_locked: bool,
     pub bob_timer: f32,
     pub bob_offset: f32,
+    pub shake_offset: Vec3,
     pub step_accum: f32,
     pub hovered_idx: Option<usize>,
     pub touch_move: (f32, f32), // (strafe, forward) in [-1.0, 1.0]
@@ -39,6 +40,7 @@ impl PlayerController {
             mouse_locked: false,
             bob_timer: 0.0,
             bob_offset: 0.0,
+            shake_offset: Vec3::ZERO,
             step_accum: 0.0,
             hovered_idx: None,
             touch_move: (0.0, 0.0),
@@ -53,12 +55,13 @@ impl PlayerController {
         self.dragging = false;
         self.mouse_locked = false;
         self.bob_offset = 0.0;
+        self.shake_offset = Vec3::ZERO;
         self.hovered_idx = None;
         self.touch_move = (0.0, 0.0);
     }
 
     pub fn eye_pos(&self) -> Vec3 {
-        self.pos + Vec3::new(0.0, self.bob_offset, 0.0)
+        self.pos + Vec3::new(0.0, self.bob_offset, 0.0) + self.shake_offset
     }
 
     pub fn forward(&self) -> Vec3 {

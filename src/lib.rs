@@ -497,6 +497,7 @@ impl App {
             InteractAction::ToggleValve(idx) => {
                 self.state.foundry_valves[idx] = !self.state.foundry_valves[idx];
                 let open = self.state.foundry_valves[idx];
+                self.state.valve_burst[idx] = 1.0;
                 self.audio.play_valve(open);
                 self.state.dirty_gauges = true;
                 if self.state.is_foundry_equilibrium() && !self.state.foundry_solved {
@@ -520,6 +521,8 @@ impl App {
             }
             InteractAction::ResetValves => {
                 self.state.foundry_valves = [false; 4];
+                self.state.valve_burst = [1.0; 4];
+                self.scene.bleed_lever_kick = 1.0;
                 self.state.dirty_gauges = true;
                 self.audio.play_steam();
                 self.state.show_toast("Steam hisses into the rafters as the manifold vents.", 3.5);
@@ -551,6 +554,7 @@ impl App {
                 }
             }
             InteractAction::TestOrganChord => {
+                self.scene.organ_lever_kick = 1.0;
                 self.audio.play_lever();
                 self.state.pending_melody = Some(PendingMelody {
                     timer: 0.12,
@@ -567,6 +571,7 @@ impl App {
                 self.audio.play_ratchet();
             }
             InteractAction::AlignAstrolabe => {
+                self.scene.align_lever_kick = 1.0;
                 self.audio.play_lever();
                 if self.state.is_astrolabe_aligned() {
                     if !self.state.observatory_solved {
@@ -668,8 +673,34 @@ impl App {
                     );
                 }
             }
+            InteractAction::InteractClockworkOwl => {
+                self.state.owl_react_timer = 1.9;
+                self.audio.play_owl_hoot();
+                let hint = self.state.owl_hint_message();
+                self.state.show_toast(hint, 5.4);
+            }
+            InteractAction::SoundHarborWhistle => {
+                self.state.whistle_timer = 4.2;
+                self.audio.play_harbor_whistle();
+                self.state.show_toast(
+                    "A deep brass chord rolls across the winter harbor — far above, the dirigible answers through the mist.",
+                    5.2,
+                );
+            }
+            InteractAction::TipSnowmanHat => {
+                self.state.snowman_tip_timer = 1.6;
+                self.state.snowman_clicks = self.state.snowman_clicks.wrapping_add(1);
+                self.audio.play_sleigh_bells();
+                let msg = match self.state.snowman_clicks % 3 {
+                    1 => "The snowman tips his brass top hat with a bright jingle of sleigh bells.",
+                    2 => "His monocle catches the winter twilight as tiny frost chimes answer from the brim.",
+                    _ => "A polite bow from the harbor watchman in snow — still waiting for morning.",
+                };
+                self.state.show_toast(msg, 4.0);
+            }
             InteractAction::PullMasterIgnition => match self.state.try_lower_bridge() {
                 Ok(()) => {
+                    self.state.camera_shake = 1.0;
                     self.audio.play_lever();
                     self.audio.play_bridge();
                     self.state.show_toast("Iron chains groan across the northern chasm as the drawbridge descends.", 5.4);
@@ -686,6 +717,7 @@ impl App {
                 } else if !self.state.awakened {
                     self.state.awakened = true;
                     self.state.awakened_timer = 0.0;
+                    self.state.camera_shake = 1.25;
                     self.audio.play_carol_joy_to_the_world();
                     self.state.show_toast("The Chrono-Vault blazes with dawn — the Aetherium Linking Engine opens the threshold!", 4.8);
                 }
@@ -780,9 +812,19 @@ impl App {
             self.set_mouse_look(false);
         }
         if self.player.update_movement(dt, self.state.bridge_lowered, &self.scene.obstacles, &self.scene.walls, can_control) {
-            self.audio.play_footstep();
+            let surf = world::get_surface_kind(self.player.pos.x, self.player.pos.z, self.state.bridge_lowered);
+            self.audio.play_footstep_surface(surf);
+        }
+        if self.state.started {
+            self.audio.update_ambient(self.player.pos, self.state.conduits_lit_count(), self.state.awakened);
         }
         self.scene.step_animations(dt, &mut self.state);
+        self.player.shake_offset = if self.state.camera_shake > 0.001 {
+            let amp = (self.state.camera_shake * self.state.camera_shake).min(1.5) * 0.036;
+            Vec3::new((t * 31.0).sin() * amp * 0.65, (t * 43.0).cos() * amp, (t * 27.0).sin() * amp * 0.45)
+        } else {
+            Vec3::ZERO
+        };
 
         // Build camera + projection
         let Some(gpu) = self.gpu.as_mut() else {
@@ -966,6 +1008,7 @@ impl App {
         let interact_clicked = ui_actions.interact_clicked;
         if start_clicked {
             self.audio.unlock();
+            self.audio.start_ambient();
             self.state.started = true;
             self.state.elapsed_sec = 0.0;
             self.state.show_toast("Dusk lingers over the Arrival Pier. Read Aldous Vance's weathered leaf on the lectern ahead.", 5.6);
@@ -984,6 +1027,19 @@ impl App {
         if ui_actions.toggle_mute {
             self.state.muted = !self.state.muted;
             self.audio.set_muted(self.state.muted);
+        }
+        if ui_actions.toggle_lantern {
+            self.audio.unlock();
+            self.state.lantern_on = !self.state.lantern_on;
+            self.audio.play_lantern_toggle(self.state.lantern_on);
+            self.state.show_toast(
+                if self.state.lantern_on {
+                    "Brass storm lantern lit."
+                } else {
+                    "Brass storm lantern shuttered."
+                },
+                2.2,
+            );
         }
         sync_modal_transition_inner(
             Some(&gpu.window),
@@ -1267,6 +1323,19 @@ impl ApplicationHandler<AppEvent> for App {
                                 KeyCode::KeyM if !ke.repeat => {
                                     self.state.muted = !self.state.muted;
                                     self.audio.set_muted(self.state.muted);
+                                }
+                                KeyCode::KeyF if !ke.repeat => {
+                                    self.audio.unlock();
+                                    self.state.lantern_on = !self.state.lantern_on;
+                                    self.audio.play_lantern_toggle(self.state.lantern_on);
+                                    self.state.show_toast(
+                                        if self.state.lantern_on {
+                                            "Brass storm lantern lit."
+                                        } else {
+                                            "Brass storm lantern shuttered."
+                                        },
+                                        2.2,
+                                    );
                                 }
                                 KeyCode::Escape if !ke.repeat => {
                                     if !matches!(self.state.modal, ActiveModal::None) {

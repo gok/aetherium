@@ -1,3 +1,10 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceKind {
+    Wood,
+    IronGrate,
+    SnowStone,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Obstacle {
     pub x: f32,
@@ -150,6 +157,20 @@ pub fn is_walkable(x: f32, z: f32, bridge_lowered: bool, obstacles: &[Obstacle],
         return true;
     }
     false
+}
+
+pub fn get_surface_kind(x: f32, z: f32, bridge_lowered: bool) -> SurfaceKind {
+    for &(gx, gz) in &[(-5.2_f32, 4.8_f32), (5.2, 4.8), (-5.6, -4.8), (5.6, -4.8)] {
+        if (x - gx).hypot(z - gz) < 0.88 {
+            return SurfaceKind::IronGrate;
+        }
+    }
+    if (x.abs() <= 4.0 && z >= 21.8)
+        || (bridge_lowered && x.abs() <= 3.2 && (-33.8..=-13.2).contains(&z))
+    {
+        return SurfaceKind::Wood;
+    }
+    SurfaceKind::SnowStone
 }
 
 pub fn get_region_name(x: f32, z: f32) -> &'static str {
@@ -388,5 +409,15 @@ mod tests {
         assert_eq!(crate::state::YULE_PATTERNS.len(), 5);
         st.yule_dials = st.yule_target;
         assert!(st.is_yule_aligned());
+    }
+
+    #[test]
+    fn surface_kinds_match_world_materials() {
+        assert_eq!(get_surface_kind(0.0, 30.0, false), SurfaceKind::Wood);
+        assert_eq!(get_surface_kind(0.0, -22.0, false), SurfaceKind::SnowStone);
+        assert_eq!(get_surface_kind(0.0, -22.0, true), SurfaceKind::Wood);
+        assert_eq!(get_surface_kind(-5.2, 4.8, false), SurfaceKind::IronGrate);
+        assert_eq!(get_surface_kind(0.0, 6.0, false), SurfaceKind::SnowStone);
+        assert_eq!(get_surface_kind(-32.0, 4.0, false), SurfaceKind::SnowStone);
     }
 }

@@ -33,6 +33,9 @@ pub enum InteractAction {
     CycleVaultSeal(usize),
     CycleYuleDial(usize),
     InspectYuleBox,
+    InteractClockworkOwl,
+    SoundHarborWhistle,
+    TipSnowmanHat,
     PullMasterIgnition,
     ActivateLinkingEngine,
 }
@@ -383,6 +386,15 @@ pub struct GameState {
     pub yule_dials: [usize; 4],
     pub yule_solved: bool,
     pub yule_pattern: usize,
+    pub dawn_blend: f32,
+    pub lantern_on: bool,
+    pub owl_react_timer: f32,
+    pub owl_nudge_idx: usize,
+    pub whistle_timer: f32,
+    pub snowman_tip_timer: f32,
+    pub snowman_clicks: usize,
+    pub valve_burst: [f32; 4],
+    pub camera_shake: f32,
     pub foundry_solved: bool,
     pub conservatory_solved: bool,
     pub observatory_solved: bool,
@@ -452,6 +464,15 @@ impl GameState {
             yule_dials,
             yule_solved: false,
             yule_pattern: 0,
+            dawn_blend: 0.0,
+            lantern_on: false,
+            owl_react_timer: 0.0,
+            owl_nudge_idx: 0,
+            whistle_timer: 0.0,
+            snowman_tip_timer: 0.0,
+            snowman_clicks: 0,
+            valve_burst: [0.0; 4],
+            camera_shake: 0.0,
             foundry_solved: false,
             conservatory_solved: false,
             observatory_solved: false,
@@ -590,6 +611,41 @@ impl GameState {
             .iter()
             .position(|&ti| ti == tree_idx)
             .map(|slot| (slot + 1, self.yule_target[slot]))
+    }
+
+    pub fn owl_hint_message(&mut self) -> &'static str {
+        if self.pages_found_count() == 0 {
+            return "The brass owl blinks amber lenses south toward the weathered leaf resting on the Arrival Pier lectern.";
+        }
+        let mut unsolved = Vec::with_capacity(4);
+        if !self.foundry_solved {
+            unsolved.push("The brass owl hoots softly and turns its amber lenses westward toward the smoking foundry stacks.");
+        }
+        if !self.conservatory_solved {
+            unsolved.push("A resonant chime ticks in its copper chest; its gaze drifts eastward toward the glass dome.");
+        }
+        if !self.observatory_solved {
+            unsolved.push("The owl tilts its tufted head toward the starry northwest dome and the high lookout above the spray.");
+        }
+        if !self.chrono_solved {
+            unsolved.push("Its escapement ticks in harbor rhythm — gazing first at the plaza clock, then south toward the pier mast.");
+        }
+        if !unsolved.is_empty() {
+            let msg = unsolved[self.owl_nudge_idx % unsolved.len()];
+            self.owl_nudge_idx = self.owl_nudge_idx.wrapping_add(1);
+            return msg;
+        }
+        if !self.bridge_lowered {
+            "The owl ruffles its copper wings eagerly and faces the northern drawbridge lever."
+        } else if !self.vault_unlocked {
+            "Four violet echoes tremble across the northern chasm; the owl glances back at the four pedestals circling the Orrery."
+        } else if !self.awakened {
+            "The clockwork owl spreads its brass wings toward the northern sanctum, where golden dawn waits to wake."
+        } else if !self.yule_solved {
+            "Even in morning light, the owl lingers on the great evergreen and its four quiet glass prisms."
+        } else {
+            "The brass owl chimes a gentle solstice lullaby, content beneath the dancing lights."
+        }
     }
 
     pub fn beacon_seal_order(&self, conduit_id: usize) -> usize {
