@@ -56,10 +56,11 @@ pub enum TexId {
     VaultSeal3,
     PineFrond,
     PineBark,
+    SignLighthouse,
 }
 
 impl TexId {
-    pub const COUNT: usize = 50;
+    pub const COUNT: usize = 51;
 
     pub const fn all() -> [TexId; Self::COUNT] {
         [
@@ -113,6 +114,7 @@ impl TexId {
             Self::VaultSeal3,
             Self::PineFrond,
             Self::PineBark,
+            Self::SignLighthouse,
         ]
     }
 }
@@ -1738,6 +1740,7 @@ pub fn generate_texture_set(id: TexId) -> TextureSet {
             let (w, h, albedo) = render_vault_seal_rgba(3, 3, false);
             TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
         }
+        TexId::SignLighthouse => plaque(512, 144, "HARBOR LIGHTHOUSE", "FRESNEL BEACON"),
     }
 }
 

@@ -55,6 +55,13 @@ pub fn get_terrain_height(x: f32, z: f32, bridge_lowered: bool) -> f32 {
     h = h.max(smooth_plateau(x, z, -22.0, -22.0, 10.2, 5.2, 6.5)); // Observatory
     h = h.max(smooth_plateau(x, z, 20.0, -20.0, 9.0, 4.8, 5.5)); // Lookout Terrace
     h = h.max(smooth_plateau(x, z, 0.0, -42.0, 10.8, 5.0, 4.0)); // Sanctum Islet
+    h = h.max(smooth_plateau(x, z, 14.2, 27.5, 4.8, 3.6, 2.6)); // Harbor Lighthouse Terrace
+
+    // East Lighthouse Trestle ramp: Pier (x=3.2 y=1.6) -> Lighthouse Terrace (x=9.8 y=2.6)
+    if (2.8..=10.2).contains(&x) && (26.0..=29.0).contains(&z) {
+        let t = ((x - 3.2) / 6.6).clamp(0.0, 1.0);
+        h = h.max(1.6 + t * 1.0);
+    }
 
     // West & East causeways
     if (-24.0..=-10.0).contains(&x) && (-1.2..=7.2).contains(&z) {
@@ -120,6 +127,12 @@ pub fn is_walkable(x: f32, z: f32, bridge_lowered: bool, obstacles: &[Obstacle],
     if x.abs() <= 2.92 && (21.8..=37.4).contains(&z) {
         return true;
     }
+    if (2.6..=10.2).contains(&x) && (26.35..=28.65).contains(&z) {
+        return true;
+    }
+    if (x - 14.2).hypot(z - 27.5) <= 4.45 {
+        return true;
+    }
     if x.abs() <= 2.85 && (11.5..=22.4).contains(&z) {
         return true;
     }
@@ -166,6 +179,7 @@ pub fn get_surface_kind(x: f32, z: f32, bridge_lowered: bool) -> SurfaceKind {
         }
     }
     if (x.abs() <= 4.0 && z >= 21.8)
+        || ((3.1..=9.9).contains(&x) && (26.0..=29.0).contains(&z))
         || (bridge_lowered && x.abs() <= 3.2 && (-33.8..=-13.2).contains(&z))
     {
         return SurfaceKind::Wood;
@@ -174,7 +188,11 @@ pub fn get_surface_kind(x: f32, z: f32, bridge_lowered: bool) -> SurfaceKind {
 }
 
 pub fn get_region_name(x: f32, z: f32) -> &'static str {
-    if z > 22.0 {
+    if (x - 14.2).hypot(z - 27.5) < 5.8 {
+        "Harbor Lighthouse"
+    } else if x > 3.2 && x < 10.2 && z > 25.4 && z < 29.6 {
+        "Lighthouse Trestle"
+    } else if z > 22.0 {
         "Arrival Pier"
     } else if z > 12.0 && x.abs() < 5.0 {
         "Harbor Ascent"
@@ -414,10 +432,99 @@ mod tests {
     #[test]
     fn surface_kinds_match_world_materials() {
         assert_eq!(get_surface_kind(0.0, 30.0, false), SurfaceKind::Wood);
+        assert_eq!(get_surface_kind(6.5, 27.5, false), SurfaceKind::Wood);
         assert_eq!(get_surface_kind(0.0, -22.0, false), SurfaceKind::SnowStone);
         assert_eq!(get_surface_kind(0.0, -22.0, true), SurfaceKind::Wood);
         assert_eq!(get_surface_kind(-5.2, 4.8, false), SurfaceKind::IronGrate);
         assert_eq!(get_surface_kind(0.0, 6.0, false), SurfaceKind::SnowStone);
         assert_eq!(get_surface_kind(-32.0, 4.0, false), SurfaceKind::SnowStone);
+    }
+
+    #[test]
+    fn lighthouse_and_relics_are_walkable_and_reachable() {
+        let scene = crate::scene::WorldScene::new();
+        let ok = |x: f32, z: f32| is_walkable(x, z, true, &scene.obstacles, &scene.walls);
+
+        // Pier east railing stays blocked at z=30.0 while trestle opening at z=27.5 is passable
+        assert!(!ok(3.4, 30.0));
+        assert!(!ok(3.1, 30.0));
+        assert!(ok(2.2, 27.5));
+        assert!(ok(6.5, 27.5));
+        assert!(ok(10.6, 27.5));
+        assert!(ok(14.2, 24.0));
+        assert!(ok(17.6, 27.5));
+        assert!(ok(14.2, 31.0));
+
+        // Tower core & outer terrace/trestle railings block
+        assert!(!ok(14.2, 27.5));
+        assert!(!ok(14.2, 22.8));
+        assert!(!ok(19.0, 27.5));
+        assert!(!ok(6.5, 25.8));
+        assert!(!ok(6.5, 29.2));
+
+        // Region names resolve properly
+        assert_eq!(get_region_name(6.5, 27.5), "Lighthouse Trestle");
+        assert_eq!(get_region_name(14.2, 24.0), "Harbor Lighthouse");
+
+        // Adjacent standing positions for all 5 Clockwork Relics
+        for &(sx, sz) in &[
+            (15.0_f32, 24.6_f32),
+            (-34.6, -2.5),
+            (29.4, -0.5),
+            (-25.2, -25.6),
+            (22.0, -17.8),
+        ] {
+            assert!(ok(sx, sz), "relic stand spot ({sx}, {sz}) should be walkable");
+        }
+    }
+
+    #[test]
+    fn save_string_round_trip_and_resilience() {
+        let mut st = GameState::with_seed(0x1234_5678_9ABC_DEF0);
+        st.foundry_solved = true;
+        st.chrono_solved = true;
+        st.vault_unlocked = false;
+        st.bridge_lowered = false;
+        st.collected_pages[0] = true;
+        st.collected_pages[6] = true;
+        st.collected_relics = [true, false, true, false, true];
+        st.lighthouse_tint = 2;
+        st.yule_solved = true;
+        st.yule_pattern = 3;
+        st.lantern_on = true;
+        st.elapsed_sec = 184.5;
+        st.foundry_valves = [true, false, true, false];
+        st.organ_stops = [4, 2, 1, 0];
+        st.astrolabe_steps = [7, 3, 1];
+        st.chrono_hour = 9;
+        st.chrono_quarter = 2;
+        st.chrono_tide = 3;
+        st.vault_seals = [2, 0, 3, 1];
+        st.yule_dials = [4, 3, 2, 1];
+
+        let saved = st.to_save_string();
+        let loaded = GameState::from_save_string(&saved).expect("valid save should parse");
+        assert_eq!(loaded.puzzle_seed, st.puzzle_seed);
+        assert_eq!(loaded.foundry_solved, true);
+        assert_eq!(loaded.conservatory_solved, false);
+        assert_eq!(loaded.chrono_solved, true);
+        assert_eq!(loaded.collected_pages, st.collected_pages);
+        assert_eq!(loaded.collected_relics, st.collected_relics);
+        assert_eq!(loaded.lighthouse_tint, 2);
+        assert_eq!(loaded.yule_solved, true);
+        assert_eq!(loaded.yule_pattern, 3);
+        assert_eq!(loaded.lantern_on, true);
+        assert!((loaded.elapsed_sec - 184.5).abs() < 0.2);
+        assert_eq!(loaded.foundry_valves, st.foundry_valves);
+        assert_eq!(loaded.organ_stops, st.organ_stops);
+        assert_eq!(loaded.astrolabe_steps, st.astrolabe_steps);
+        assert_eq!(loaded.chrono_hour, 9);
+        assert_eq!(loaded.chrono_quarter, 2);
+        assert_eq!(loaded.chrono_tide, 3);
+        assert_eq!(loaded.vault_seals, st.vault_seals);
+        assert_eq!(loaded.yule_dials, st.yule_dials);
+
+        assert!(GameState::from_save_string("").is_none());
+        assert!(GameState::from_save_string("corrupt garbage data").is_none());
     }
 }

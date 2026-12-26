@@ -1,7 +1,10 @@
 use egui::{Align2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Stroke, Vec2};
 
 use crate::scene::Interactable;
-use crate::state::{ActiveModal, GameState, JournalTab, CHRONO_QUARTERS, JOURNAL_PAGES, YULE_PATTERNS};
+use crate::state::{
+    ActiveModal, GameState, JournalTab, CHRONO_QUARTERS, JOURNAL_PAGES, LIGHTHOUSE_TINTS,
+    RELIC_META, YULE_PATTERNS,
+};
 use crate::world::get_region_name;
 
 const BRASS_LIGHT: Color32 = Color32::from_rgb(240, 207, 133);
@@ -16,6 +19,7 @@ const VIOLET: Color32 = Color32::from_rgb(194, 124, 255);
 
 #[derive(Default)]
 pub struct UiActions {
+    pub continue_clicked: bool,
     pub start_clicked: bool,
     pub restart_clicked: bool,
     pub toggle_mute: bool,
@@ -81,6 +85,44 @@ pub fn draw_ui(
         return actions;
     }
 
+    // Brass Monocle optical zoom bezel overlay
+    if state.zoom_blend > 0.04 && matches!(state.modal, ActiveModal::None) {
+        let zb = state.zoom_blend.clamp(0.0, 1.0);
+        let screen = ctx.screen_rect();
+        let c = screen.center();
+        let r = screen.width().min(screen.height()) * (0.48 - 0.05 * zb);
+        let zp = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, "zoom_bezel".into()));
+        zp.circle_stroke(c, r + 240.0, Stroke::new(480.0_f32, Color32::from_rgba_unmultiplied(8, 6, 4, (zb * 165.0) as u8)));
+        zp.circle_stroke(c, r, Stroke::new(3.5_f32, Color32::from_rgba_unmultiplied(212, 172, 92, (zb * 210.0) as u8)));
+        zp.circle_stroke(c, r - 6.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(240, 207, 133, (zb * 130.0) as u8)));
+        for tick in 0..8 {
+            let a = (tick as f32 / 8.0) * std::f32::consts::TAU;
+            let dir = Vec2::new(a.cos(), a.sin());
+            zp.line_segment(
+                [c + dir * (r - 18.0), c + dir * (r - 8.0)],
+                Stroke::new(1.3_f32, Color32::from_rgba_unmultiplied(240, 207, 133, (zb * 140.0) as u8)),
+            );
+        }
+    }
+
+    if state.photo_mode && matches!(state.modal, ActiveModal::None) {
+        if let Some((msg, _)) = &state.toast {
+            egui::Area::new("photo_toast".into())
+                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -24.0))
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(Color32::from_rgba_premultiplied(24, 15, 9, 205))
+                        .stroke(Stroke::new(1.2_f32, BRASS_MID))
+                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(Margin::symmetric(14, 6))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(msg).color(BRASS_LIGHT).size(12.0));
+                        });
+                });
+        }
+        return actions;
+    }
+
     draw_hud(ctx, state, player_pos, player_yaw, hovered, mouse_locked, touch_mode, touch_move, &mut actions);
 
     if !matches!(state.modal, ActiveModal::None) {
@@ -141,13 +183,33 @@ fn draw_title_overlay(ctx: &egui::Context, state: &GameState, actions: &mut UiAc
                                         .color(Color32::from_rgb(220, 204, 170)),
                                 );
                                 ui.add_space(if compact { 14.0 } else { 22.0 });
-                                let btn = egui::Button::new(RichText::new("BEGIN EXPEDITION").size(if compact { 14.5 } else { 16.0 }).strong().color(INK))
-                                    .fill(BRASS_LIGHT)
-                                    .stroke(Stroke::new(2.0_f32, AMBER))
-                                    .min_size(Vec2::new((max_w - 16.0).min(230.0), 44.0))
-                                    .corner_radius(CornerRadius::same(4));
-                                if ui.add(btn).clicked() {
-                                    actions.start_clicked = true;
+                                if state.has_saved_game {
+                                    let cont_btn = egui::Button::new(RichText::new("CONTINUE EXPEDITION").size(if compact { 14.5 } else { 16.0 }).strong().color(INK))
+                                        .fill(BRASS_LIGHT)
+                                        .stroke(Stroke::new(2.0_f32, AMBER))
+                                        .min_size(Vec2::new((max_w - 16.0).min(260.0), 44.0))
+                                        .corner_radius(CornerRadius::same(4));
+                                    if ui.add(cont_btn).clicked() {
+                                        actions.continue_clicked = true;
+                                    }
+                                    ui.add_space(8.0);
+                                    let new_btn = egui::Button::new(RichText::new("NEW EXPEDITION (FRESH SEED)").size(if compact { 11.5 } else { 12.5 }).color(BRASS_LIGHT))
+                                        .fill(Color32::from_rgba_premultiplied(36, 22, 14, 220))
+                                        .stroke(Stroke::new(1.2_f32, BRASS_MID))
+                                        .min_size(Vec2::new((max_w - 16.0).min(260.0), 34.0))
+                                        .corner_radius(CornerRadius::same(4));
+                                    if ui.add(new_btn).clicked() {
+                                        actions.start_clicked = true;
+                                    }
+                                } else {
+                                    let btn = egui::Button::new(RichText::new("BEGIN EXPEDITION").size(if compact { 14.5 } else { 16.0 }).strong().color(INK))
+                                        .fill(BRASS_LIGHT)
+                                        .stroke(Stroke::new(2.0_f32, AMBER))
+                                        .min_size(Vec2::new((max_w - 16.0).min(230.0), 44.0))
+                                        .corner_radius(CornerRadius::same(4));
+                                    if ui.add(btn).clicked() {
+                                        actions.start_clicked = true;
+                                    }
                                 }
                                 ui.add_space(if compact { 10.0 } else { 16.0 });
                                 ui.label(
@@ -519,9 +581,9 @@ fn draw_hud(
                     .inner_margin(Margin::symmetric(16, 5))
                     .show(ui, |ui| {
                         let hint = if mouse_locked {
-                            "WASD Move  ·  Mouse Look  ·  Click / E Interact  ·  F Lantern  ·  Esc Cursor  ·  Shift Run  ·  J/H/M"
+                            "WASD Move  ·  Click / E Interact  ·  F Lantern  ·  Z/RMB Zoom  ·  P Photo  ·  Esc Cursor  ·  J/H/M"
                         } else {
-                            "Click Scene to Look  ·  WASD Move  ·  Click / E Interact  ·  F Lantern  ·  Shift Run  ·  J Journal  ·  H Help  ·  M Audio"
+                            "Click Scene Look  ·  WASD Move  ·  Click/E Interact  ·  F Lantern  ·  Z Zoom  ·  P Photo  ·  J/H/M"
                         };
                         ui.add(
                             egui::Label::new(RichText::new(hint).size(11.5).color(PARCHMENT))
@@ -632,6 +694,11 @@ fn draw_journal_modal(
                 {
                     state.modal = ActiveModal::Journal { tab: JournalTab::Page(5) };
                 }
+                if state.collected_pages[6]
+                    && ui.selectable_label(tab == JournalTab::Page(6), RichText::new("★ VII").color(SAPPHIRE)).clicked()
+                {
+                    state.modal = ActiveModal::Journal { tab: JournalTab::Page(6) };
+                }
                 let close_btn = egui::Button::new(if compact { "Close" } else { "Close [Esc]" })
                     .min_size(Vec2::new(72.0, 32.0));
                 if ui.add(close_btn).clicked() {
@@ -658,6 +725,8 @@ fn draw_journal_modal(
                             ui.label(format!("Vault Seals: {}", if state.vault_unlocked { "Unsealed" } else { "Sealed" }));
                         }
                         ui.label(format!("Journal Leaves: {} / 5", state.pages_found_count()));
+                        ui.label(RichText::new(format!("Clockwork Relics: {} / 5", state.relics_found_count())).color(if state.relics_found_count() == 5 { AMBER } else { PARCHMENT }));
+                        ui.label(format!("Lighthouse Lens: {}", LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].0));
                         if state.yule_solved {
                             ui.add_space(6.0);
                             ui.label(RichText::new("★ Solstice Keepsake Discovered").size(12.5).color(AMBER).strong());
@@ -665,6 +734,10 @@ fn draw_journal_modal(
                         }
                         ui.add_space(8.0);
                         ui.label(RichText::new(format!("Almanac Seed: #{}", state.seed_code())).size(12.0).color(BRASS_MID));
+                        ui.add_space(8.0);
+                        if ui.button(RichText::new("New Expedition (Fresh Seed)").size(11.5).color(BRASS_LIGHT)).clicked() {
+                            actions.restart_clicked = true;
+                        }
                     };
                     if compact {
                         egui::ScrollArea::vertical().max_height((modal_h - 76.0).max(160.0)).show(ui, |ui| {
@@ -739,6 +812,7 @@ fn draw_island_map_painter(
     painter.line_segment([to_pt(0.0, 36.0), to_pt(0.0, 0.0)], Stroke::new(14.0_f32, stone));
     painter.line_segment([to_pt(0.0, 0.0), to_pt(-22.0, -22.0)], Stroke::new(12.0_f32, stone));
     painter.line_segment([to_pt(0.0, 0.0), to_pt(20.0, -20.0)], Stroke::new(11.0_f32, stone));
+    painter.line_segment([to_pt(2.5, 27.5), to_pt(14.2, 27.5)], Stroke::new(8.0_f32, stone));
     painter.line_segment(
         [to_pt(0.0, -13.0), to_pt(0.0, -34.0)],
         Stroke::new(10.0_f32, if state.bridge_lowered { BRASS_MID } else { Color32::from_rgba_unmultiplied(80, 90, 100, 90) }),
@@ -755,6 +829,7 @@ fn draw_island_map_painter(
         (32.0, 4.0, 26.0, EMERALD, state.conservatory_solved, "Organ"),
         (-22.0, -22.0, 24.0, SAPPHIRE, state.observatory_solved, "Observatory"),
         (20.0, -20.0, 20.0, PARCHMENT, false, "Lookout"),
+        (14.2, 27.5, 16.0, AMBER, true, "Lighthouse"),
         (0.0, -42.0, 25.0, BRASS_LIGHT, state.bridge_lowered, "Sanctum"),
     ] {
         let p = to_pt(cx, cz);
@@ -762,6 +837,15 @@ fn draw_island_map_painter(
         painter.circle_stroke(p, r, Stroke::new(1.5_f32, BRASS_MID));
         painter.circle_filled(p, 6.5, if lit { dot_col } else { Color32::from_rgb(56, 44, 34) });
         painter.text(p + Vec2::new(0.0, r * 0.52), Align2::CENTER_CENTER, lbl, egui::FontId::proportional(10.5), PARCHMENT);
+    }
+
+    // Recovered Clockwork Relics marked as golden stars
+    for (ri, &(_, _, [rx, rz])) in RELIC_META.iter().enumerate() {
+        if state.collected_relics[ri] {
+            let rp = to_pt(rx, rz);
+            painter.circle_filled(rp, 4.5, AMBER);
+            painter.circle_stroke(rp, 5.5, Stroke::new(1.0_f32, Color32::WHITE));
+        }
     }
 
     // Live player marker
@@ -943,7 +1027,8 @@ fn draw_help_modal(ctx: &egui::Context, state: &mut GameState, touch_mode: bool,
                     ui.label("Tap ☀ Lantern · J Journal & Live Map · ? Help · ♪ Audio");
                 } else {
                     ui.label("WASD / Up-Down Move · Shift Brisk Walk · Mouse Look (Click to Lock, Esc to Free)");
-                    ui.label("Click / E Interact · F Storm Lantern · J Journal & Live Map · M Mute · H Help · Esc Close");
+                    ui.label("Click / E Interact · F Storm Lantern · Z / Right-Click Optical Zoom · P Photo Mode");
+                    ui.label("J Journal & Live Map · M Mute · H Help · Esc Close");
                 }
                 ui.add_space(12.0);
                 ui.label(RichText::new("FIELD NOTES").strong().color(BRASS_LIGHT));
@@ -984,13 +1069,19 @@ fn draw_victory_modal(ctx: &egui::Context, state: &mut GameState, actions: &mut 
                     ui.add_space(14.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(format!("TIME: {}", state.format_time())).strong().color(BRASS_LIGHT));
-                        ui.add_space(14.0);
+                        ui.add_space(12.0);
                         ui.label(RichText::new("CONDUITS: 4 / 4").strong().color(EMERALD));
-                        ui.add_space(14.0);
+                        ui.add_space(12.0);
                         ui.label(RichText::new(format!("PAGES: {} / 5", state.pages_found_count())).strong().color(AMBER));
+                        ui.add_space(12.0);
+                        ui.label(RichText::new(format!("RELICS: {} / 5", state.relics_found_count())).strong().color(BRASS_LIGHT));
                     });
                     ui.add_space(6.0);
                     ui.label(RichText::new(format!("ALMANAC #{}", state.seed_code())).size(12.0).color(BRASS_MID));
+                    if state.relics_found_count() == 5 {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("★ Master Artificer — All Relics Recovered").size(12.5).color(AMBER).strong());
+                    }
                     if state.yule_solved {
                         ui.add_space(4.0);
                         ui.label(RichText::new("★ Solstice Keepsake Discovered").size(12.5).color(AMBER).strong());

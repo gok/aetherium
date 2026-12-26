@@ -36,9 +36,28 @@ pub enum InteractAction {
     InteractClockworkOwl,
     SoundHarborWhistle,
     TipSnowmanHat,
+    CycleLighthouseTint,
+    RingLighthouseBell,
+    CollectRelic(usize),
+    LaunchSolsticeFireworks,
     PullMasterIgnition,
     ActivateLinkingEngine,
 }
+
+pub const LIGHTHOUSE_TINTS: [(&str, [f32; 3]); 4] = [
+    ("Golden Amber", [1.0, 0.80, 0.40]),
+    ("Emerald Harbor", [0.18, 0.94, 0.58]),
+    ("Sapphire Aether", [0.28, 0.68, 1.0]),
+    ("Solstice Crimson", [1.0, 0.24, 0.22]),
+];
+
+pub const RELIC_META: [(&str, &str, [f32; 2]); 5] = [
+    ("Mariner's Escapement", "Harbor Lighthouse Terrace", [15.4, 24.4]),
+    ("Crucible Mainspring", "Boiler Foundry", [-35.2, -2.8]),
+    ("Harmonic Pinion", "Resonance Conservatory", [29.0, -0.8]),
+    ("Sidereal Balance Wheel", "Celestial Observatory", [-25.8, -26.2]),
+    ("Clara's Solstice Star-Gear", "Artificer's Lookout", [22.6, -17.4]),
+];
 
 pub const YULE_COLORS: [(&str, [f32; 3], f32); 5] = [
     ("Ruby", [1.00, 0.02, 0.01], 523.25),
@@ -112,7 +131,7 @@ pub struct JournalPageMeta {
     pub location: &'static str,
 }
 
-pub const JOURNAL_PAGES: [JournalPageMeta; 6] = [
+pub const JOURNAL_PAGES: [JournalPageMeta; 7] = [
     JournalPageMeta {
         numeral: "I",
         title: "A Letter to the Latecomer",
@@ -142,6 +161,11 @@ pub const JOURNAL_PAGES: [JournalPageMeta; 6] = [
         numeral: "VI",
         title: "Clara's Solstice Postscript",
         location: "Grand Clockwork Yule Tree — Central Plaza",
+    },
+    JournalPageMeta {
+        numeral: "VII",
+        title: "Keeper's Log of the Fresnel Tower",
+        location: "Harbor Lighthouse — East Islet",
     },
 ];
 
@@ -395,6 +419,16 @@ pub struct GameState {
     pub snowman_clicks: usize,
     pub valve_burst: [f32; 4],
     pub camera_shake: f32,
+    pub collected_relics: [bool; 5],
+    pub lighthouse_tint: usize,
+    pub bell_swing_timer: f32,
+    pub phono_spin_timer: f32,
+    pub fireworks_timer: f32,
+    pub fireworks_seed: f32,
+    pub orrery_ripple_timer: f32,
+    pub zoom_blend: f32,
+    pub photo_mode: bool,
+    pub has_saved_game: bool,
     pub foundry_solved: bool,
     pub conservatory_solved: bool,
     pub observatory_solved: bool,
@@ -405,7 +439,7 @@ pub struct GameState {
     pub awakened: bool,
     pub awakened_timer: f32,
     pub victory_shown: bool,
-    pub collected_pages: [bool; 6],
+    pub collected_pages: [bool; 7],
     pub foundry_valves: [bool; 4],
     pub organ_stops: [usize; 4],
     pub organ_pulse: [f32; 4],
@@ -473,6 +507,16 @@ impl GameState {
             snowman_clicks: 0,
             valve_burst: [0.0; 4],
             camera_shake: 0.0,
+            collected_relics: [false; 5],
+            lighthouse_tint: 0,
+            bell_swing_timer: 0.0,
+            phono_spin_timer: 0.0,
+            fireworks_timer: 0.0,
+            fireworks_seed: 1.0,
+            orrery_ripple_timer: 0.0,
+            zoom_blend: 0.0,
+            photo_mode: false,
+            has_saved_game: false,
             foundry_solved: false,
             conservatory_solved: false,
             observatory_solved: false,
@@ -483,7 +527,7 @@ impl GameState {
             awakened: false,
             awakened_timer: 0.0,
             victory_shown: false,
-            collected_pages: [false; 6],
+            collected_pages: [false; 7],
             foundry_valves: [false; 4],
             organ_stops,
             organ_pulse: [0.0; 4],
@@ -563,6 +607,12 @@ impl GameState {
                 "Father built the great engines to hold time still, but I strung the boughs so the isle would never forget warmth. Even in a frozen dusk, small lights answer one another.".into(),
                 "The four prisms still remember my winter song, traveler — turn them whenever you wish to change the dusk.".into(),
                 "— Clara Vance, Solstice Eve".into(),
+            ],
+            6 => vec![
+                "Every gale brings the same question across the surf: does a lantern guide the lost, or simply keep the watchman from forgetting the shore?".into(),
+                "Before Aldous locked the northern glass, he swapped the prism wheel beneath this tower so colored beams could cut through the solstice aurora — amber, emerald, sapphire, and crimson at the turn of a dial.".into(),
+                "And late one frostbitten night, I watched him hide five gilded clockwork relics across the five outer corners of the isle: here by the surf, deep in the foundry shadow, beneath the glass dome, behind the stargazer's wall, and overlooking the lookout rail. Bring them home to the Brass Sky Mortar if you ever wish to see the winter sky bloom.".into(),
+                "— Harbor Keeper's Ledger".into(),
             ],
             _ => Vec::new(),
         }
@@ -657,6 +707,169 @@ impl GameState {
 
     pub fn pages_found_count(&self) -> usize {
         self.collected_pages[..5].iter().filter(|&&b| b).count()
+    }
+
+    pub fn bonus_pages_count(&self) -> usize {
+        self.collected_pages[5..].iter().filter(|&&b| b).count()
+    }
+
+    pub fn relics_found_count(&self) -> usize {
+        self.collected_relics.iter().filter(|&&b| b).count()
+    }
+
+    pub fn to_save_string(&self) -> String {
+        let bool_mask = |slice: &[bool]| -> u32 {
+            slice.iter().enumerate().fold(0u32, |acc, (i, &b)| acc | ((b as u32) << i))
+        };
+        let solved = bool_mask(&[
+            self.foundry_solved,
+            self.conservatory_solved,
+            self.observatory_solved,
+            self.chrono_solved,
+            self.vault_unlocked,
+            self.bridge_lowered,
+            self.awakened,
+            self.yule_solved,
+            self.lantern_on,
+            self.victory_shown,
+        ]);
+        let csv = |vals: &[usize]| -> String {
+            vals.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+        };
+        format!(
+            "v=1\nseed={}\nsolved={}\npages={}\nrelics={}\nvalves={}\norgan={}\nastro={}\nchrono={},{},{}\nvault={}\nyule={}\nyule_pat={}\nlh_tint={}\nelapsed={:.2}\n",
+            self.puzzle_seed,
+            solved,
+            bool_mask(&self.collected_pages),
+            bool_mask(&self.collected_relics),
+            bool_mask(&self.foundry_valves),
+            csv(&self.organ_stops),
+            csv(&self.astrolabe_steps),
+            self.chrono_hour,
+            self.chrono_quarter,
+            self.chrono_tide,
+            csv(&self.vault_seals),
+            csv(&self.yule_dials),
+            self.yule_pattern,
+            self.lighthouse_tint,
+            self.elapsed_sec.max(0.0),
+        )
+    }
+
+    pub fn from_save_string(raw: &str) -> Option<Self> {
+        let mut seed: Option<u64> = None;
+        let mut pairs = Vec::new();
+        for line in raw.lines() {
+            let line = line.trim();
+            if let Some((k, v)) = line.split_once('=') {
+                if k == "seed" {
+                    seed = v.parse::<u64>().ok();
+                } else {
+                    pairs.push((k, v));
+                }
+            }
+        }
+        let mut st = Self::with_seed(seed?);
+        let parse_csv = |s: &str| -> Vec<usize> {
+            s.split(',').filter_map(|p| p.parse::<usize>().ok()).collect()
+        };
+        for (k, v) in pairs {
+            match k {
+                "solved" => {
+                    if let Ok(m) = v.parse::<u32>() {
+                        st.foundry_solved = (m & (1 << 0)) != 0;
+                        st.conservatory_solved = (m & (1 << 1)) != 0;
+                        st.observatory_solved = (m & (1 << 2)) != 0;
+                        st.chrono_solved = (m & (1 << 3)) != 0;
+                        st.vault_unlocked = (m & (1 << 4)) != 0;
+                        st.bridge_lowered = (m & (1 << 5)) != 0;
+                        st.awakened = (m & (1 << 6)) != 0;
+                        st.yule_solved = (m & (1 << 7)) != 0;
+                        st.lantern_on = (m & (1 << 8)) != 0;
+                        st.victory_shown = (m & (1 << 9)) != 0;
+                    }
+                }
+                "pages" => {
+                    if let Ok(m) = v.parse::<u32>() {
+                        for i in 0..st.collected_pages.len() {
+                            st.collected_pages[i] = (m & (1 << i)) != 0;
+                        }
+                    }
+                }
+                "relics" => {
+                    if let Ok(m) = v.parse::<u32>() {
+                        for i in 0..st.collected_relics.len() {
+                            st.collected_relics[i] = (m & (1 << i)) != 0;
+                        }
+                    }
+                }
+                "valves" => {
+                    if let Ok(m) = v.parse::<u32>() {
+                        for i in 0..4 {
+                            st.foundry_valves[i] = (m & (1 << i)) != 0;
+                        }
+                    }
+                }
+                "organ" => {
+                    for (i, n) in parse_csv(v).into_iter().take(4).enumerate() {
+                        st.organ_stops[i] = n.min(ORGAN_NOTES.len() - 1);
+                    }
+                }
+                "astro" => {
+                    for (i, n) in parse_csv(v).into_iter().take(3).enumerate() {
+                        st.astrolabe_steps[i] = n % 8;
+                    }
+                }
+                "chrono" => {
+                    let c = parse_csv(v);
+                    if c.len() >= 3 {
+                        st.chrono_hour = c[0].clamp(1, 12);
+                        st.chrono_quarter = c[1] % 4;
+                        st.chrono_tide = c[2] % 4;
+                    }
+                }
+                "vault" => {
+                    for (i, n) in parse_csv(v).into_iter().take(4).enumerate() {
+                        st.vault_seals[i] = n % 4;
+                    }
+                }
+                "yule" => {
+                    for (i, n) in parse_csv(v).into_iter().take(4).enumerate() {
+                        st.yule_dials[i] = n % 5;
+                    }
+                }
+                "yule_pat" => {
+                    if let Ok(n) = v.parse::<usize>() {
+                        st.yule_pattern = n % YULE_PATTERNS.len();
+                    }
+                }
+                "lh_tint" => {
+                    if let Ok(n) = v.parse::<usize>() {
+                        st.lighthouse_tint = n % LIGHTHOUSE_TINTS.len();
+                    }
+                }
+                "elapsed" => {
+                    if let Ok(e) = v.parse::<f32>() {
+                        st.elapsed_sec = e.max(0.0);
+                    }
+                }
+                _ => {}
+            }
+        }
+        st.bridge_angle = if st.bridge_lowered { 0.0 } else { 1.32 };
+        st.dawn_blend = if st.awakened {
+            1.0
+        } else {
+            st.conduits_lit_count() as f32 * 0.045
+        };
+        st.dirty_gauges = true;
+        st.dirty_valves = true;
+        st.dirty_pipes = [true; 4];
+        st.dirty_astrolabe = true;
+        st.dirty_chrono = true;
+        st.dirty_beacons = true;
+        st.dirty_vault = [true; 4];
+        Some(st)
     }
 
     pub fn foundry_pressures(&self) -> [i32; 3] {

@@ -22,6 +22,7 @@ pub struct PlayerController {
     pub step_accum: f32,
     pub hovered_idx: Option<usize>,
     pub touch_move: (f32, f32), // (strafe, forward) in [-1.0, 1.0]
+    pub zoom_held: bool,
 }
 
 impl PlayerController {
@@ -44,6 +45,7 @@ impl PlayerController {
             step_accum: 0.0,
             hovered_idx: None,
             touch_move: (0.0, 0.0),
+            zoom_held: false,
         }
     }
 
@@ -58,6 +60,7 @@ impl PlayerController {
         self.shake_offset = Vec3::ZERO;
         self.hovered_idx = None;
         self.touch_move = (0.0, 0.0);
+        self.zoom_held = false;
     }
 
     pub fn eye_pos(&self) -> Vec3 {
@@ -177,6 +180,7 @@ impl PlayerController {
             let far = inv.project_point3(Vec3::new(ndc_x, ndc_y, 1.0));
             let dir = (far - near).normalize_or_zero();
             for (i, item) in interactables.iter().enumerate() {
+                if !item.enabled { continue; }
                 if let Some(t) = ray_aabb(eye, dir, item.min, item.max) {
                     if t >= 0.0 && t <= max_dist && best.map_or(true, |(_, bt)| t < bt) {
                         best = Some((i, t));
@@ -187,6 +191,7 @@ impl PlayerController {
         if best.is_none() {
             let dir_c = self.forward();
             for (i, item) in interactables.iter().enumerate() {
+                if !item.enabled { continue; }
                 if let Some(t) = ray_aabb(eye, dir_c, item.min, item.max) {
                     if t >= 0.0 && t <= max_dist && best.map_or(true, |(_, bt)| t < bt) {
                         best = Some((i, t));
@@ -209,6 +214,7 @@ impl PlayerController {
         let max_dist = 7.4;
 
         for (i, item) in interactables.iter().enumerate() {
+            if !item.enabled { continue; }
             if let Some(t) = ray_aabb(orig_c, dir_c, item.min, item.max) {
                 if t >= 0.0 && t <= max_dist && best.map_or(true, |(_, bt)| t < bt) {
                     best = Some((i, t));
@@ -218,6 +224,7 @@ impl PlayerController {
         if best.is_none() && !self.mouse_locked {
             let (orig_m, dir_m) = self.ray_from_screen(view_proj, screen_w, screen_h, false);
             for (i, item) in interactables.iter().enumerate() {
+                if !item.enabled { continue; }
                 if let Some(t) = ray_aabb(orig_m, dir_m, item.min, item.max) {
                     if t >= 0.0 && t <= max_dist && best.map_or(true, |(_, bt)| t < bt) {
                         best = Some((i, t));

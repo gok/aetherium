@@ -201,13 +201,31 @@ fn sample_sky_mirror(dir_in: vec3<f32>, t: f32, dawn: f32) -> vec3<f32> {
     let sun_amt = max(dot(dir, sun_dir), 0.0);
     col += mix(vec3<f32>(1.15, 0.58, 0.26), vec3<f32>(1.25, 0.88, 0.46), dawn) * pow(sun_amt, 7.0) * 0.52;
 
-    // Subtle northern Aether Aurora mirror shimmer
-    if (h > 0.12 && dawn < 0.96) {
+    // Reactive northern Aether Aurora mirror shimmer matching sky.wgsl Solstice patterns
+    let aurora_boost = clamp(frame.fog_color.w, 0.0, 1.0);
+    let yule_mode = frame.sky_color.w;
+    if (h > 0.12 && dawn < 0.98) {
         let north_w = smoothstep(-0.15, 0.82, -dir.z);
         let au_x = dir.x / (h + 0.35);
         let au = smoothstep(0.45, 0.82, fbm2(vec2<f32>(au_x * 1.45 + t * 0.032, h * 2.2 - t * 0.018)));
-        let au_col = mix(vec3<f32>(0.16, 0.86, 0.66), vec3<f32>(0.54, 0.34, 0.88), smoothstep(0.32, 0.74, h));
-        col += au_col * au * smoothstep(0.12, 0.40, h) * north_w * 0.18 * (1.0 - dawn);
+        var au_col = mix(vec3<f32>(0.16, 0.86, 0.66), vec3<f32>(0.54, 0.34, 0.88), smoothstep(0.32, 0.74, h));
+        if (yule_mode > 0.5) {
+            let pat = i32(yule_mode - 0.5);
+            let wave = 0.5 + 0.5 * sin(au_x * 2.4 - t * 0.75 + h * 3.5);
+            if (pat == 0) {
+                au_col = mix(vec3<f32>(0.10, 0.96, 0.62), vec3<f32>(0.98, 0.78, 0.24), smoothstep(0.25, 0.75, wave));
+            } else if (pat == 1) {
+                let ph = fract(au_x * 0.38 - t * 0.24 + h * 0.35);
+                au_col = mix(vec3<f32>(1.0, 0.18, 0.22), vec3<f32>(0.14, 0.76, 1.0), smoothstep(0.15, 0.85, ph));
+            } else if (pat == 2) {
+                au_col = mix(vec3<f32>(0.98, 0.22, 0.16), vec3<f32>(0.12, 0.92, 0.34), smoothstep(0.20, 0.72, wave));
+            } else if (pat == 3) {
+                au_col = mix(vec3<f32>(0.18, 0.46, 1.0), vec3<f32>(0.38, 0.94, 1.0), smoothstep(0.22, 0.72, wave));
+            } else {
+                au_col = mix(vec3<f32>(0.14, 0.94, 0.66), vec3<f32>(0.76, 0.42, 1.0), smoothstep(0.25, 0.78, wave));
+            }
+        }
+        col += au_col * au * smoothstep(0.12, 0.40, h) * north_w * (0.18 + 0.18 * aurora_boost) * (1.0 - dawn * 0.82);
     }
 
     // 3-octave drifting sunset/twilight clouds mirrored in water
@@ -332,6 +350,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let att = pow(clamp(1.0 - d / lrange, 0.0, 1.0), 1.65) * lint;
             col += frame.pl_col_int[i].rgb * (ps + pillar) * att * 1.15;
         }
+    }
+
+    // Sweeping dual-beam Harbor Lighthouse reflection matching live Fresnel lens tint
+    let lh_xz = vec2<f32>(14.2, 27.5);
+    let to_lh_frag = p - lh_xz;
+    let d_lh = length(to_lh_frag);
+    if (d_lh > 3.2 && d_lh < 120.0) {
+        let f_dir = to_lh_frag / d_lh;
+        let lh_yaw = t * 0.65;
+        let b_dir = vec2<f32>(cos(lh_yaw), -sin(lh_yaw));
+        let align_beam = pow(abs(dot(f_dir, b_dir)), 22.0);
+        let falloff = exp(-d_lh * 0.028) * smoothstep(3.5, 11.0, d_lh);
+        let wave_catch = 0.65 + 0.70 * max(dot(n, normalize(vec3<f32>(-f_dir.x, 0.32, -f_dir.y))), 0.0);
+        col += frame.pl_col_int[12].rgb * align_beam * falloff * wave_catch * (0.28 + 0.52 * fresnel) * 1.35;
     }
 
     // Organic wind-streaked foam, lacy boulder contact foam, breaking whitecaps & rolling shore-break surf

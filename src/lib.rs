@@ -382,6 +382,7 @@ fn sync_modal_transition_inner(
 impl App {
     pub fn new(proxy: EventLoopProxy<AppEvent>) -> Self {
         let mut state = GameState::default();
+        state.has_saved_game = load_saved_progress().is_some();
         let mut scene = WorldScene::new();
         scene.update_labels(&state);
         state.dirty_gauges = true;
@@ -414,6 +415,10 @@ impl App {
             last_view_proj: Mat4::IDENTITY,
             last_logical_size: (1280.0, 760.0),
         }
+    }
+
+    fn save_progress(&self) {
+        save_state_to_storage(&self.state);
     }
 
     fn clear_touch_state(&mut self) {
@@ -487,7 +492,11 @@ impl App {
                 if idx < state::JOURNAL_PAGES.len() {
                     let is_new = !self.state.collected_pages[idx];
                     self.state.collected_pages[idx] = true;
-                    self.audio.play_page();
+                    if idx == 6 && is_new {
+                        self.audio.play_carol_greensleeves();
+                    } else {
+                        self.audio.play_page();
+                    }
                     self.state.modal = ActiveModal::Journal { tab: JournalTab::Page(idx) };
                     if is_new {
                         self.state.show_toast("Recovered a weathered leaf — tucked into your Journal.", 4.0);
@@ -535,6 +544,7 @@ impl App {
                 self.audio.play_organ(ORGAN_NOTES[next].1, 0.55);
             }
             InteractAction::PlayPhonograph => {
+                self.state.phono_spin_timer = 4.2;
                 if self.state.conservatory_solved {
                     self.audio.play_carol_silent_night();
                     self.state.show_toast(
@@ -698,6 +708,58 @@ impl App {
                 };
                 self.state.show_toast(msg, 4.0);
             }
+            InteractAction::CycleLighthouseTint => {
+                self.state.lighthouse_tint = (self.state.lighthouse_tint + 1) % state::LIGHTHOUSE_TINTS.len();
+                let name = state::LIGHTHOUSE_TINTS[self.state.lighthouse_tint].0;
+                self.audio.play_lens_click();
+                self.state.show_toast(format!("The Fresnel prism locks into place — {name} sweeps across the winter surf."), 4.2);
+            }
+            InteractAction::RingLighthouseBell => {
+                self.state.bell_swing_timer = 3.2;
+                self.audio.play_lighthouse_bell();
+                self.state.show_toast("A deep bronze toll rolls across the harbor swell.", 4.2);
+            }
+            InteractAction::CollectRelic(idx) => {
+                if idx < 5 && !self.state.collected_relics[idx] {
+                    self.state.collected_relics[idx] = true;
+                    self.state.orrery_ripple_timer = 1.4;
+                    let found = self.state.relics_found_count();
+                    let name = state::RELIC_META[idx].0;
+                    if found == 5 {
+                        self.state.fireworks_timer = 7.5;
+                        self.state.fireworks_seed += 1.0;
+                        self.audio.play_carol_hark_the_herald();
+                        self.state.show_toast(
+                            format!("Found {name} (5/5)! The Grand Orrery sings and the Brass Sky Mortar is armed!"),
+                            6.4,
+                        );
+                    } else {
+                        self.audio.play_relic_chime(idx);
+                        self.state.show_toast(
+                            format!("Recovered {name} ({found}/5) — it rises to orbit the Grand Orrery!"),
+                            4.8,
+                        );
+                    }
+                }
+            }
+            InteractAction::LaunchSolsticeFireworks => {
+                if self.state.relics_found_count() == 5 || self.state.awakened {
+                    self.state.fireworks_timer = 6.5;
+                    self.state.fireworks_seed += 1.0;
+                    self.state.camera_shake = 0.45;
+                    self.audio.play_firework_burst();
+                    self.state.show_toast("Solstice fireworks bloom above the Clockwork Spire!", 4.4);
+                } else {
+                    self.audio.play_ratchet();
+                    self.state.show_toast(
+                        format!(
+                            "Five gilded sockets line the brass mortar — dormant until all relics return ({}/5).",
+                            self.state.relics_found_count()
+                        ),
+                        4.2,
+                    );
+                }
+            }
             InteractAction::PullMasterIgnition => match self.state.try_lower_bridge() {
                 Ok(()) => {
                     self.state.camera_shake = 1.0;
@@ -725,9 +787,11 @@ impl App {
         }
         self.scene.update_labels(&self.state);
         self.sync_modal_transition(false);
+        self.save_progress();
     }
 
     fn check_all_conduits(&mut self) {
+        self.state.orrery_ripple_timer = 1.4;
         if self.state.conduits_lit_count() == 4 {
             self.state.show_toast("A deep harmonic thrums across the plaza as all four conduits ignite.", 5.6);
         }
@@ -860,11 +924,14 @@ impl App {
         self.last_logical_size = (logical_w, logical_h);
 
         let aspect = (gpu.config.width as f32 / gpu.config.height.max(1) as f32).max(0.1);
-        let fov_deg = if aspect < 1.0 {
+        let zoom_target = if self.player.zoom_held && can_control { 1.0 } else { 0.0 };
+        self.state.zoom_blend += (zoom_target - self.state.zoom_blend) * (dt * 10.0).min(1.0);
+        let base_fov = if aspect < 1.0 {
             (62.0 / aspect.sqrt()).min(88.0)
         } else {
             62.0
         };
+        let fov_deg = base_fov + (28.0 - base_fov) * self.state.zoom_blend;
         let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, 0.06, 340.0);
 
         let (cam_pos, view) = if !self.state.started {
@@ -1003,23 +1070,57 @@ impl App {
 
         // Handle UI actions
         let modal_closed_by_click = ui_actions.modal_closed_by_click;
+        let continue_clicked = ui_actions.continue_clicked;
         let start_clicked = ui_actions.start_clicked;
         let restart_clicked = ui_actions.restart_clicked;
         let interact_clicked = ui_actions.interact_clicked;
+        if continue_clicked {
+            if let Some(loaded) = load_saved_progress() {
+                let backend = self.state.backend_name.clone();
+                let adapter = self.state.adapter_name.clone();
+                let muted = self.state.muted;
+                self.state = loaded;
+                self.state.started = true;
+                self.state.has_saved_game = true;
+                self.state.backend_name = backend;
+                self.state.adapter_name = adapter;
+                self.state.muted = muted;
+                self.scene.update_labels(&self.state);
+                self.audio.unlock();
+                self.audio.start_ambient();
+                self.state.show_toast("Welcome back to Aetherium — your expedition resumes.", 4.2);
+                if !self.touch_mode {
+                    apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
+                }
+            }
+        }
         if start_clicked {
-            self.audio.unlock();
-            self.audio.start_ambient();
+            clear_saved_progress();
+            let backend = self.state.backend_name.clone();
+            let adapter = self.state.adapter_name.clone();
+            let muted = self.state.muted;
+            self.state = GameState::default();
             self.state.started = true;
             self.state.elapsed_sec = 0.0;
+            self.state.backend_name = backend;
+            self.state.adapter_name = adapter;
+            self.state.muted = muted;
+            self.player.reset();
+            self.scene.update_labels(&self.state);
+            self.audio.unlock();
+            self.audio.start_ambient();
+            save_state_to_storage(&self.state);
             self.state.show_toast("Dusk lingers over the Arrival Pier. Read Aldous Vance's weathered leaf on the lectern ahead.", 5.6);
             if !self.touch_mode {
                 apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
             }
         }
         if restart_clicked {
+            clear_saved_progress();
             self.state.reset();
             self.player.reset();
             self.scene.update_labels(&self.state);
+            save_state_to_storage(&self.state);
             if !self.touch_mode {
                 apply_mouse_look(&gpu.window, &mut self.player, &mut self.ignore_motion_timer, true);
             }
@@ -1040,6 +1141,7 @@ impl App {
                 },
                 2.2,
             );
+            save_state_to_storage(&self.state);
         }
         sync_modal_transition_inner(
             Some(&gpu.window),
@@ -1278,6 +1380,7 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
                 self.player.keys.clear();
+                self.player.zoom_held = false;
                 self.clear_touch_state();
                 self.set_mouse_look(false);
             }
@@ -1336,11 +1439,25 @@ impl ApplicationHandler<AppEvent> for App {
                                         },
                                         2.2,
                                     );
+                                    self.save_progress();
+                                }
+                                KeyCode::KeyZ if !ke.repeat => {
+                                    self.player.zoom_held = !self.player.zoom_held;
+                                }
+                                KeyCode::KeyP if !ke.repeat => {
+                                    self.state.photo_mode = !self.state.photo_mode;
+                                    if self.state.photo_mode {
+                                        self.state.show_toast("Scenic Photo Mode — press P or Esc to restore HUD.", 1.9);
+                                    }
                                 }
                                 KeyCode::Escape if !ke.repeat => {
                                     if !matches!(self.state.modal, ActiveModal::None) {
                                         self.state.modal = ActiveModal::None;
                                         self.sync_modal_transition(false);
+                                    } else if self.state.photo_mode {
+                                        self.state.photo_mode = false;
+                                    } else if self.player.zoom_held {
+                                        self.player.zoom_held = false;
                                     } else if self.player.mouse_locked {
                                         self.set_mouse_look(false);
                                     }
@@ -1476,6 +1593,11 @@ impl ApplicationHandler<AppEvent> for App {
                     }
                 }
             }
+            WindowEvent::MouseInput { state: btn_state, button: MouseButton::Right, .. } => {
+                if !self.touch_mode && self.state.started && matches!(self.state.modal, ActiveModal::None) {
+                    self.player.zoom_held = btn_state == ElementState::Pressed;
+                }
+            }
             WindowEvent::MouseInput { state: btn_state, button: MouseButton::Left, .. } => {
                 if self.touch_mode {
                     return;
@@ -1529,6 +1651,58 @@ impl ApplicationHandler<AppEvent> for App {
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(gpu) = &self.gpu {
             gpu.window.request_redraw();
+        }
+    }
+}
+
+fn save_state_to_storage(state: &GameState) {
+    if !state.started {
+        return;
+    }
+    let data = state.to_save_string();
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(Ok(Some(storage))) = web_sys::window().map(|w| w.local_storage()) {
+            let _ = storage.set_item("aetherium_save_v1", &data);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let path = std::path::PathBuf::from(home).join(".aetherium_save_v1");
+            let _ = std::fs::write(path, data);
+        }
+    }
+}
+
+fn load_saved_progress() -> Option<GameState> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let storage = web_sys::window()?.local_storage().ok()??;
+        let raw = storage.get_item("aetherium_save_v1").ok()??;
+        GameState::from_save_string(&raw)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let home = std::env::var_os("HOME")?;
+        let path = std::path::PathBuf::from(home).join(".aetherium_save_v1");
+        let raw = std::fs::read_to_string(path).ok()?;
+        GameState::from_save_string(&raw)
+    }
+}
+
+fn clear_saved_progress() {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(Ok(Some(storage))) = web_sys::window().map(|w| w.local_storage()) {
+            let _ = storage.remove_item("aetherium_save_v1");
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let path = std::path::PathBuf::from(home).join(".aetherium_save_v1");
+            let _ = std::fs::remove_file(path);
         }
     }
 }

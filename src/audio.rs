@@ -232,6 +232,142 @@ pub fn synth_lantern_toggle(on: bool) -> Vec<f32> {
     out
 }
 
+pub fn synth_lighthouse_bell() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 3.2) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let partials: &[(f32, f32, f32)] = &[
+        (196.0, 0.36, 1.05),
+        (235.2, 0.22, 1.45),
+        (294.0, 0.18, 1.85),
+        (392.0, 0.16, 2.35),
+        (588.0, 0.10, 3.80),
+    ];
+    for (i, sample) in buf.iter_mut().enumerate() {
+        let t = i as f32 / sr;
+        let atk = (t / 0.006).min(1.0);
+        let mut s = 0.0_f32;
+        for &(freq, amp, dec) in partials {
+            s += (TAU * freq * t).sin() * amp * (-t * dec).exp();
+        }
+        *sample = s * atk * 0.85;
+    }
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_lens_click() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 0.62) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let c_len = (sr * 0.032) as usize;
+    let mut ph = 0.0_f32;
+    for (i, s) in buf.iter_mut().take(c_len).enumerate() {
+        let t = i as f32 / sr;
+        ph += TAU * (780.0 - t * 9000.0).max(260.0) / sr;
+        *s += ph.sin() * (1.0 - i as f32 / c_len as f32).powi(2) * 0.18;
+    }
+    mix_note(&mut buf, 0.025, 0.22, 1046.5, 0.30, Timbre::MusicBox);
+    mix_note(&mut buf, 0.075, 0.28, 1318.5, 0.26, Timbre::MusicBox);
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_relic_chime(idx: usize) -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 1.65) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let base = 60 + (idx as i32 % 5) * 2;
+    let intervals = [0, 4, 7, 12];
+    for (k, &semi) in intervals.iter().enumerate() {
+        mix_note(&mut buf, k as f32 * 0.095, 0.42, midi_freq(base + semi), 0.38, Timbre::MusicBox);
+    }
+    mix_note(&mut buf, 0.28, 0.65, midi_freq(base + 12), 0.24, Timbre::TubularBells);
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_firework_burst() -> Vec<f32> {
+    let sr = SAMPLE_RATE as f32;
+    let n = (sr * 2.25) as usize;
+    let mut buf = vec![0.0_f32; n];
+    let mut rng = SimpleRng(90210);
+    // Ascending whistle sweep (0.0..0.55s)
+    let w_len = (sr * 0.55) as usize;
+    let mut w_ph = 0.0_f32;
+    for (i, s) in buf.iter_mut().take(w_len).enumerate() {
+        let u = i as f32 / w_len as f32;
+        let f = 420.0 + u * u * 1650.0;
+        w_ph += TAU * f / sr;
+        let env = (u / 0.15).min(1.0) * (1.0 - u).powf(0.8);
+        *s += (w_ph.sin() * 0.14 + rng.next_signed() * 0.04) * env;
+    }
+    // Soft deep starburst boom + crackling shimmer (0.55..2.25s)
+    let b_idx = w_len;
+    let mut b_ph = 0.0_f32;
+    let mut lp = 0.0_f32;
+    for (j, s) in buf[b_idx..].iter_mut().enumerate() {
+        let t = j as f32 / sr;
+        b_ph += TAU * (95.0 * (-t * 3.8).exp() + 36.0) / sr;
+        let boom = b_ph.sin() * (-t * 5.2).exp() * 0.44;
+        let white = rng.next_signed();
+        lp += (white - lp) * 0.08;
+        let roar = lp * (-t * 3.4).exp() * 0.55;
+        let crackle = if t > 0.12 && rng.next_signed().abs() > 0.965 {
+            rng.next_signed() * (-t * 2.1).exp() * 0.30
+        } else {
+            0.0
+        };
+        *s += (boom + roar + crackle).clamp(-0.9, 0.9);
+    }
+    apply_hall_reverb(&mut buf);
+    buf
+}
+
+pub fn synth_carol_greensleeves() -> Vec<f32> {
+    // "What Child Is This?" — E Minor, 6/8 feel (3 beats/bar), 168 BPM
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.95, 64, 0.40),
+        (1.0, 1.9, 67, 0.44), (3.0, 0.95, 69, 0.42),
+        (4.0, 1.45, 71, 0.46), (5.5, 0.48, 72, 0.38), (6.0, 0.95, 71, 0.44),
+        (7.0, 1.9, 69, 0.42), (9.0, 0.95, 66, 0.40),
+        (10.0, 1.45, 62, 0.42), (11.5, 0.48, 64, 0.38), (12.0, 0.95, 66, 0.42),
+        (13.0, 1.9, 67, 0.44), (15.0, 0.95, 64, 0.42),
+        (16.0, 1.45, 64, 0.42), (17.5, 0.48, 63, 0.38), (18.0, 0.95, 64, 0.42),
+        (19.0, 1.9, 66, 0.44), (21.0, 0.95, 63, 0.42),
+        (22.0, 3.0, 64, 0.48),
+    ];
+    let organ: &[(f32, f32, i32, f32)] = &[
+        (1.0, 2.8, 52, 0.22), (1.0, 2.8, 59, 0.16),
+        (4.0, 2.8, 55, 0.22), (4.0, 2.8, 59, 0.16),
+        (7.0, 2.8, 50, 0.22), (7.0, 2.8, 57, 0.16),
+        (10.0, 2.8, 50, 0.22), (10.0, 2.8, 54, 0.16),
+        (13.0, 2.8, 52, 0.22), (13.0, 2.8, 55, 0.16),
+        (16.0, 2.8, 48, 0.22), (16.0, 2.8, 52, 0.16),
+        (19.0, 2.8, 47, 0.24), (19.0, 2.8, 54, 0.16),
+        (22.0, 3.0, 52, 0.26), (22.0, 3.0, 59, 0.18),
+    ];
+    synth_score(168.0, &[(Timbre::MusicBox, mel), (Timbre::PipeOrgan, organ)])
+}
+
+pub fn synth_carol_hark_the_herald() -> Vec<f32> {
+    // "Hark! The Herald Angels Sing" — G Major, 4/4, 152 BPM
+    let mel: &[(f32, f32, i32, f32)] = &[
+        (0.0, 0.95, 62, 0.42), (1.0, 0.95, 67, 0.44), (2.0, 1.45, 67, 0.46), (3.5, 0.48, 66, 0.38),
+        (4.0, 0.95, 67, 0.44), (5.0, 0.95, 71, 0.46), (6.0, 0.95, 71, 0.46), (7.0, 0.95, 69, 0.42),
+        (8.0, 0.95, 74, 0.48), (9.0, 0.95, 74, 0.46), (10.0, 1.45, 74, 0.48), (11.5, 0.48, 72, 0.40),
+        (12.0, 0.95, 71, 0.46), (13.0, 0.95, 69, 0.44), (14.0, 3.0, 71, 0.50),
+    ];
+    let chords: &[(f32, f32, i32, f32)] = &[
+        (0.0, 3.8, 55, 0.22), (0.0, 3.8, 59, 0.16),
+        (4.0, 3.8, 55, 0.22), (4.0, 3.8, 62, 0.16),
+        (8.0, 3.8, 50, 0.22), (8.0, 3.8, 57, 0.16),
+        (12.0, 1.9, 55, 0.22), (12.0, 1.9, 50, 0.16),
+        (14.0, 3.0, 55, 0.28), (14.0, 3.0, 59, 0.20), (14.0, 3.0, 62, 0.18),
+    ];
+    synth_score(152.0, &[(Timbre::TubularBells, mel), (Timbre::PipeOrgan, chords)])
+}
+
 /// Seamless 4.0s winter coastal wind + slow rolling harbor surf loop.
 pub fn synth_ambient_wind_surf() -> Vec<f32> {
     let sr = SAMPLE_RATE as f32;
@@ -1026,6 +1162,12 @@ impl AudioEngine {
     pub fn play_harbor_whistle(&mut self) { self.play_samples(synth_harbor_whistle()); }
     pub fn play_sleigh_bells(&mut self) { self.play_samples(synth_sleigh_bells()); }
     pub fn play_lantern_toggle(&mut self, on: bool) { self.play_samples(synth_lantern_toggle(on)); }
+    pub fn play_lighthouse_bell(&mut self) { self.play_samples(synth_lighthouse_bell()); }
+    pub fn play_lens_click(&mut self) { self.play_samples(synth_lens_click()); }
+    pub fn play_relic_chime(&mut self, idx: usize) { self.play_samples(synth_relic_chime(idx)); }
+    pub fn play_firework_burst(&mut self) { self.play_samples(synth_firework_burst()); }
+    pub fn play_carol_greensleeves(&mut self) { self.play_music(synth_carol_greensleeves()); }
+    pub fn play_carol_hark_the_herald(&mut self) { self.play_music(synth_carol_hark_the_herald()); }
     pub fn play_lever(&mut self) { self.play_samples(synth_lever()); }
     pub fn play_valve(&mut self, open: bool) { self.play_samples(synth_valve(open)); }
     pub fn play_steam(&mut self) { self.play_samples(synth_steam_hiss()); }
@@ -1096,7 +1238,7 @@ mod tests {
 
     #[test]
     fn ambient_and_interactive_sfx_synthesize_cleanly() {
-        let tracks: [(&str, Vec<f32>); 9] = [
+        let tracks: [(&str, Vec<f32>); 15] = [
             ("foot_wood", synth_footstep_surface(crate::world::SurfaceKind::Wood)),
             ("foot_grate", synth_footstep_surface(crate::world::SurfaceKind::IronGrate)),
             ("foot_snow", synth_footstep_surface(crate::world::SurfaceKind::SnowStone)),
@@ -1106,6 +1248,12 @@ mod tests {
             ("lantern_on", synth_lantern_toggle(true)),
             ("ambient_wind_surf", synth_ambient_wind_surf()),
             ("ambient_clockwork", synth_ambient_clockwork()),
+            ("lighthouse_bell", synth_lighthouse_bell()),
+            ("lens_click", synth_lens_click()),
+            ("relic_chime", synth_relic_chime(2)),
+            ("firework_burst", synth_firework_burst()),
+            ("greensleeves", synth_carol_greensleeves()),
+            ("hark_the_herald", synth_carol_hark_the_herald()),
         ];
         for (name, buf) in tracks {
             assert!(!buf.is_empty(), "{name} should be non-empty");

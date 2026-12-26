@@ -3,7 +3,8 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use crate::renderer::{DrawCmd, FrameUniform, MeshId};
 use crate::state::{
-    GameState, InteractAction, CONDUIT_SYMBOLS, ORGAN_NOTES, YULE_COLORS, YULE_PATTERNS,
+    GameState, InteractAction, CONDUIT_SYMBOLS, LIGHTHOUSE_TINTS, ORGAN_NOTES, RELIC_META,
+    YULE_COLORS, YULE_PATTERNS,
 };
 use crate::textures::TexId;
 use crate::world::{get_terrain_height, Obstacle, WallSegment};
@@ -14,6 +15,7 @@ pub struct Interactable {
     pub max: Vec3,
     pub label: String,
     pub hint: String,
+    pub enabled: bool,
 }
 
 impl Interactable {
@@ -24,6 +26,7 @@ impl Interactable {
             max: center + half,
             label: label.into(),
             hint: hint.into(),
+            enabled: true,
         }
     }
 }
@@ -77,13 +80,42 @@ impl WorldScene {
             self.walls.push(WallSegment { ax, az, bx, bz, radius: r });
         };
 
-        // Pier bollards & brass balustrades
+        // Pier bollards & brass balustrades (East side opens z=26.0..29.0 for Lighthouse Trestle!)
         for z in [23.0, 27.6, 32.2, 36.8] {
             add(-3.4, z, 0.35);
-            add(3.4, z, 0.35);
+            if (z - 27.6_f32).abs() > 0.2 {
+                add(3.4, z, 0.35);
+            }
         }
+        add(3.4, 26.0, 0.35);
+        add(3.4, 29.0, 0.35);
         add_wall(-3.4, 23.0, -3.4, 36.8, 0.48);
-        add_wall(3.4, 23.0, 3.4, 36.8, 0.48);
+        add_wall(3.4, 23.0, 3.4, 26.0, 0.48);
+        add_wall(3.4, 29.0, 3.4, 36.8, 0.48);
+        // East Lighthouse Trestle guardrails & Harbor Lighthouse Terrace perimeter
+        add_wall(3.4, 25.8, 10.0, 25.8, 0.48);
+        add_wall(3.4, 29.2, 10.0, 29.2, 0.48);
+        add(14.2, 27.5, 2.35);
+        let lh_segs = 10;
+        for i in 0..lh_segs {
+            let a1 = (i as f32 / lh_segs as f32) * TAU;
+            let a2 = ((i + 1) as f32 / lh_segs as f32) * TAU;
+            let mid_a = (a1 + a2) * 0.5;
+            if mid_a.cos() < -0.78 {
+                continue;
+            }
+            add_wall(
+                14.2 + a1.cos() * 4.65,
+                27.5 + a1.sin() * 4.65,
+                14.2 + a2.cos() * 4.65,
+                27.5 + a2.sin() * 4.65,
+                0.45,
+            );
+        }
+        add(11.4, 26.2, 0.55); // Fresnel Prism Console
+        add(16.8, 29.2, 0.55); // Bronze Harbor Bell frame
+        add(12.6, 30.2, 0.55); // Page VII Lectern
+        add(3.8, 10.6, 0.58);  // Brass Sky Mortar
         // Welcome Arch plinths, semaphore post, and pier cargo crates/barrels
         add(-3.3, 22.2, 0.72);
         add(3.3, 22.2, 0.72);
@@ -385,6 +417,33 @@ impl WorldScene {
             InteractAction::TipSnowmanHat, Vec3::new(5.2, p_y(5.2, 20.6) + 1.8, 20.6),
             Vec3::new(0.95, 1.35, 0.95), "Clockwork Snowman", "Tip hat",
         ));
+
+        // Harbor Lighthouse Terrace: Page VII, Fresnel Lens Console, Bronze Fog-Bell, Fireworks Mortar
+        self.interactables.push(Interactable::from_center(
+            InteractAction::CollectPage(6), Vec3::new(12.6, 3.6, 30.2),
+            Vec3::new(0.6, 0.9, 0.6), "Weathered Ledger Leaf", "Read",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::CycleLighthouseTint, Vec3::new(11.4, 3.65, 26.2),
+            Vec3::new(0.65, 0.95, 0.65), "Fresnel Lens Console", "Shift lens",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::RingLighthouseBell, Vec3::new(16.8, 4.15, 29.2),
+            Vec3::new(0.75, 1.15, 0.75), "Bronze Harbor Bell", "Ring bell",
+        ));
+        self.interactables.push(Interactable::from_center(
+            InteractAction::LaunchSolsticeFireworks, Vec3::new(3.8, 5.15, 10.6),
+            Vec3::new(0.65, 0.95, 0.65), "Brass Sky Mortar", "Examine",
+        ));
+
+        // Five Lost Gilded Clockwork Relics across the outer corners of the isle
+        for (i, &(name, _, [rx, rz])) in RELIC_META.iter().enumerate() {
+            let ry = p_y(rx, rz) + 0.95;
+            self.interactables.push(Interactable::from_center(
+                InteractAction::CollectRelic(i), Vec3::new(rx, ry, rz),
+                Vec3::new(0.55, 0.85, 0.55), name, "Collect",
+            ));
+        }
     }
 
     pub fn update_labels(&mut self, state: &GameState) {
@@ -447,6 +506,23 @@ impl WorldScene {
                         "Examine".into()
                     };
                 }
+                InteractAction::CycleLighthouseTint => {
+                    let tint_name = LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].0;
+                    item.label = format!("Fresnel Lens — {tint_name}");
+                    item.hint = "Shift lens".into();
+                }
+                InteractAction::LaunchSolsticeFireworks => {
+                    if state.relics_found_count() == 5 || state.awakened {
+                        item.label = "Brass Sky Mortar (Armed)".into();
+                        item.hint = "Launch fireworks".into();
+                    } else {
+                        item.label = format!("Brass Sky Mortar ({}/5 Relics)", state.relics_found_count());
+                        item.hint = "Examine".into();
+                    }
+                }
+                InteractAction::CollectRelic(i) => {
+                    item.enabled = !state.collected_relics[i.min(4)];
+                }
                 _ => {}
             }
         }
@@ -499,6 +575,10 @@ impl WorldScene {
         state.owl_react_timer = (state.owl_react_timer - dt).max(0.0);
         state.whistle_timer = (state.whistle_timer - dt).max(0.0);
         state.snowman_tip_timer = (state.snowman_tip_timer - dt).max(0.0);
+        state.bell_swing_timer = (state.bell_swing_timer - dt).max(0.0);
+        state.phono_spin_timer = (state.phono_spin_timer - dt).max(0.0);
+        state.fireworks_timer = (state.fireworks_timer - dt).max(0.0);
+        state.orrery_ripple_timer = (state.orrery_ripple_timer - dt).max(0.0);
         state.camera_shake = (state.camera_shake - dt * 0.85).max(0.0);
         for vb in &mut state.valve_burst {
             *vb = (*vb - dt * 1.45).max(0.0);
@@ -586,8 +666,8 @@ impl WorldScene {
             // Boiler Foundry roaring deep orange furnace + manifold spill
             (Vec3::new(-33.5, 5.6, 4.0), 16.0, [1.0, 0.42, 0.08], (if state.foundry_solved { 3.4 } else { 2.8 }) * hearth_flicker),
             (Vec3::new(-29.2, 6.4, 4.0), 14.0, [1.0, 0.56, 0.22], 1.15 * (0.96 + 0.04 * hearth_flicker)),
-            // Harbor Lighthouse rotating golden Fresnel beacon (flares on Harbor Whistle!)
-            (Vec3::new(14.2, 13.6, 27.5), 28.0, [1.0, 0.80, 0.40], 3.2 + whistle_flare * 2.4),
+            // Harbor Lighthouse rotating Fresnel beacon (custom tint + flares on Harbor Whistle!)
+            (Vec3::new(14.2, 13.6, 27.5), 28.0, LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].1, 3.2 + whistle_flare * 2.4),
             // Conservatory dome + interior glow
             (Vec3::new(32.0, 11.2, 4.0), 20.0, [0.25, 0.92, 0.68], if state.conservatory_solved { 2.6 } else { 1.1 }),
             (Vec3::new(28.5, 6.5, 4.0), 12.0, [0.55, 0.96, 0.78], 0.8),
@@ -763,10 +843,43 @@ impl WorldScene {
                 draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(sx, 1.98, z, 0.36, 0.72, 0.36)).pbr(0.7, 0.45));
             }
         }
-        // Arrival Pier brass balustrades linking bollards
-        for sx in [-3.4_f32, 3.4] {
-            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(sx, 2.22, 29.9, 0.10, 0.08, 13.8)).pbr(0.84, 0.26));
-            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(sx, 1.90, 29.9, 0.07, 0.06, 13.8)).pbr(0.76, 0.38));
+        // Arrival Pier brass balustrades linking bollards (East side opens z=26.0..29.0 for Lighthouse Trestle!)
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(-3.4, 2.22, 29.9, 0.10, 0.08, 13.8)).pbr(0.84, 0.26));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(-3.4, 1.90, 29.9, 0.07, 0.06, 13.8)).pbr(0.76, 0.38));
+        for &(z0, z1) in &[(23.0_f32, 26.0_f32), (29.0, 36.8)] {
+            let zmid = (z0 + z1) * 0.5;
+            let zlen = z1 - z0;
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr(3.4, 2.22, zmid, 0.10, 0.08, zlen)).pbr(0.84, 0.26));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(3.4, 1.90, zmid, 0.07, 0.06, zlen)).pbr(0.76, 0.38));
+        }
+        for z in [26.0_f32, 29.0] {
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(3.4, 1.98, z, 0.36, 0.72, 0.36)).pbr(0.7, 0.45));
+        }
+        // East Lighthouse Trestle Footbridge (Pier x=3.2 y=1.6 -> Terrace x=9.8 y=2.6)
+        let tr_dx = 6.8_f32;
+        let tr_dy = 1.0_f32;
+        let tr_len = tr_dx.hypot(tr_dy);
+        let tr_pitch = tr_dy.atan2(tr_dx);
+        let tr_m = Mat4::from_rotation_translation(Quat::from_rotation_z(tr_pitch), Vec3::new(6.6, 1.96, 27.5));
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, tr_m * tr(0.0, 0.0, 0.0, tr_len + 0.35, 0.28, 3.3)).uv_scale(2.2));
+        for px in [5.0_f32, 7.6] {
+            for pz in [26.2_f32, 28.8] {
+                draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Wood, tr(px, 0.2, pz, 0.34, 4.2, 0.34)));
+            }
+        }
+        for sz in [-1.55_f32, 1.55] {
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, tr_m * tr(0.0, 0.86, sz, tr_len + 0.25, 0.08, 0.09)).pbr(0.84, 0.26));
+            draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr_m * tr(0.0, 0.50, sz, tr_len + 0.25, 0.06, 0.06)).pbr(0.76, 0.36));
+        }
+        // Two gently swaying warm dock lanterns along the Lighthouse Trestle
+        for (li, lx) in [5.4_f32, 8.2_f32].iter().enumerate() {
+            let ly = 1.6 + ((lx - 3.2) / 6.6).clamp(0.0, 1.0) * 1.0;
+            let lz = 25.95;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(*lx, ly + 1.15, lz, 0.09, 2.35, 0.09)).pbr(0.76, 0.34).no_shadow());
+            let sway = (t * 1.6 + li as f32 * 2.1).sin() * 0.14;
+            let lm = Mat4::from_translation(Vec3::new(*lx, ly + 2.25, lz + 0.22)) * Mat4::from_rotation_x(sway);
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, lm * tr(0.0, -0.18, 0.0, 0.04, 0.36, 0.04)).pbr(0.86, 0.22).no_shadow());
+            draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::White, lm * tr(0.0, -0.44, 0.0, 0.18, 0.24, 0.18)).color(1.0, 0.84, 0.44, 1.0).emissive(1.0, 0.72, 0.24, 2.1).unlit().no_shadow());
         }
         // Dockside Steaming Cargo Crane / Hoist on west pier bollard footprint (-3.4, 27.6)
         let cr_x = -3.4_f32;
@@ -888,10 +1001,61 @@ impl WorldScene {
         draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Copper, tr(lh_x, 15.25, lh_z, 3.4, 2.0, 3.4)).pbr(0.55, 0.42));
         draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(lh_x, 16.55, lh_z, 0.14, 1.3, 0.14)).pbr(0.86, 0.22));
         draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(lh_x, 17.25, lh_z, 0.28, 0.28, 0.28)).pbr(0.88, 0.20));
-        // Glowing golden Fresnel lens + soft halo + sweeping volumetric light beam
-        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(lh_x, 13.55, lh_z, 1.18, 1.35, 1.18)).color(1.0, 0.92, 0.62, 1.0).emissive(1.0, 0.80, 0.34, 3.4).unlit());
+        // Glowing tinted Fresnel lens + spinning optic cage + halo + sweeping volumetric beam
+        let lh_col = LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].1;
+        // Walkable paved Harbor Lighthouse Terrace stone deck + perimeter railings + archway plaque
+        draws.push(DrawCmd::opaque(MeshId::CylinderHi, TexId::Stone, tr(lh_x, 2.42, lh_z, 9.4, 0.42, 9.4)).uv_scale(0.36).triplanar());
+        let lh_segs = 10;
+        for i in 0..lh_segs {
+            let a1 = (i as f32 / lh_segs as f32) * TAU;
+            let a2 = ((i + 1) as f32 / lh_segs as f32) * TAU;
+            let px = lh_x + a1.cos() * 4.65;
+            let pz = lh_z + a1.sin() * 4.65;
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(px, 3.05, pz, 0.14, 0.90, 0.14)).pbr(0.76, 0.34).no_shadow());
+            draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::Brass, tr(px, 3.55, pz, 0.16, 0.16, 0.16)).pbr(0.86, 0.22).no_shadow());
+            let mid_a = (a1 + a2) * 0.5;
+            if mid_a.cos() >= -0.78 {
+                let p2x = lh_x + a2.cos() * 4.65;
+                let p2z = lh_z + a2.sin() * 4.65;
+                let span = (p2x - px).hypot(p2z - pz) + 0.04;
+                let yaw = -(p2z - pz).atan2(p2x - px);
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr((px + p2x) * 0.5, 3.42, (pz + p2z) * 0.5, Quat::from_rotation_y(yaw), span, 0.08, 0.09)).pbr(0.86, 0.22).no_shadow());
+                draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, trr((px + p2x) * 0.5, 3.04, (pz + p2z) * 0.5, Quat::from_rotation_y(yaw), span, 0.06, 0.06)).pbr(0.76, 0.36).no_shadow());
+            }
+        }
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(lh_x - 2.38, 4.95, lh_z, 0.14, 0.88, 2.75)).pbr(0.72, 0.38).no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignLighthouse, trr(lh_x - 2.48, 4.95, lh_z, Quat::from_rotation_y(-FRAC_PI_2), 2.65, 0.78, 1.0)).unlit());
+        // Fresnel Lens Prism Console (west side of terrace)
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(11.4, 3.10, 26.2, 0.78, 1.0, 0.78)).uv_scale(0.6).triplanar().no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(11.4, 3.62, 26.2, 0.38, 0.28, 0.38)).pbr(0.86, 0.22).no_shadow());
+        push_prism(&mut draws, Vec3::new(11.4, 4.18 + (t * 1.9).sin() * 0.05, 26.2), 0.62, lh_col, 2.2, t * 1.3 + state.lighthouse_tint as f32, Some(InteractAction::CycleLighthouseTint));
+        // Bronze Harbor Fog-Bell on cast-iron gallows (swings when rung!)
+        let bell_x = 16.8_f32;
+        let bell_z = 29.2_f32;
+        for sx in [-0.46_f32, 0.46] {
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, tr(bell_x + sx, 3.65, bell_z, 0.10, 2.25, 0.10)).pbr(0.76, 0.34).no_shadow());
+        }
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(bell_x, 4.72, bell_z, 1.15, 0.12, 0.16)).pbr(0.76, 0.34).no_shadow());
+        let bell_env = (state.bell_swing_timer / 3.2).clamp(0.0, 1.0);
+        let bell_ang = bell_env * (t * 8.2).sin() * 0.56;
+        let bell_m = Mat4::from_translation(Vec3::new(bell_x, 4.66, bell_z)) * Mat4::from_rotation_x(bell_ang);
+        draws.push(hl(DrawCmd::opaque(MeshId::Cone, TexId::Brass, bell_m * tr(0.0, -0.45, 0.0, 0.68, 0.66, 0.68)).pbr(0.88, 0.22).no_shadow(), InteractAction::RingLighthouseBell));
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, bell_m * tr(0.0, -0.74, 0.0, 0.34, 0.26, 0.34)).pbr(0.88, 0.20).no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::Iron, bell_m * tr(0.0, -0.82, 0.0, 0.16, 0.16, 0.16)).pbr(0.78, 0.32).no_shadow());
+        // Keeper's Log Page VII Lectern on south terrace
+        let l7_y = 2.6_f32;
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, tr(12.6, l7_y + 0.52, 30.2, 0.38, 1.05, 0.38)).pbr(0.8, 0.3).no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, trr(12.6, l7_y + 1.12, 30.2, Quat::from_rotation_y(-2.4) * Quat::from_rotation_x(0.42), 0.68, 0.06, 0.52)).no_shadow());
+        draws.push(hl(DrawCmd::opaque(MeshId::Box, TexId::White, trr(12.6, l7_y + 1.17, 30.2, Quat::from_rotation_y(-2.4) * Quat::from_rotation_x(0.42), 0.5, 0.02, 0.38)).color(0.96, 0.90, 0.74, 1.0).emissive(1.0, 0.78, 0.4, 0.42), InteractAction::CollectPage(6)));
+        if !state.collected_pages[6] {
+            draws.push(DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(12.6, l7_y + 1.56 + (t * 2.6).sin() * 0.1, 30.2, Quat::from_rotation_y(t * 1.8), 0.18, 0.18, 0.18)).color(1.0, 0.88, 0.54, 1.0).emissive(1.0, 0.85, 0.45, 1.6).unlit());
+        }
+
+        // Spinning 3D Brass Fresnel optic cage around lantern core
+        draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(lh_x, 13.55, lh_z, Quat::from_rotation_y(lh_rot) * Quat::from_rotation_x(FRAC_PI_2), 0.88, 0.35, 0.88)).pbr(0.88, 0.18).no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(lh_x, 13.55, lh_z, 1.18, 1.35, 1.18)).color(lh_col[0] * 0.4 + 0.6, lh_col[1] * 0.4 + 0.6, lh_col[2] * 0.4 + 0.6, 1.0).emissive(lh_col[0], lh_col[1], lh_col[2], 3.4 + whistle_flare * 1.6).unlit());
         let lh_fc = (cam_pos.x - lh_x).atan2(cam_pos.z - lh_z);
-        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(lh_x, 13.55, lh_z, Quat::from_rotation_y(lh_fc), 6.4, 6.4, 1.0)).color(1.0, 0.82, 0.38, 0.45).emissive(1.0, 0.78, 0.32, 1.2).unlit().translucent());
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(lh_x, 13.55, lh_z, Quat::from_rotation_y(lh_fc), 6.4 + whistle_flare * 2.8, 6.4 + whistle_flare * 2.8, 1.0)).color(lh_col[0], lh_col[1], lh_col[2], 0.45 + whistle_flare * 0.25).emissive(lh_col[0], lh_col[1], lh_col[2], 1.2 + whistle_flare * 0.9).unlit().translucent());
         for dir_sign in [1.0_f32, -1.0_f32] {
             let yaw = lh_rot + if dir_sign < 0.0 { PI } else { 0.0 };
             let beam_rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(-FRAC_PI_2 - 0.14);
@@ -900,8 +1064,8 @@ impl WorldScene {
             let beam_pos = Vec3::new(lh_x, 13.55, lh_z) + beam_dir * (beam_len * 0.5);
             draws.push(
                 DrawCmd::opaque(MeshId::OpenCone, TexId::White, trr(beam_pos.x, beam_pos.y, beam_pos.z, beam_rot, 7.6, beam_len, 7.6))
-                    .color(1.0, 0.90, 0.56, 0.28)
-                    .emissive(1.0, 0.84, 0.44, 1.35)
+                    .color(lh_col[0] * 0.5 + 0.5, lh_col[1] * 0.5 + 0.5, lh_col[2] * 0.5 + 0.5, 0.28 + whistle_flare * 0.14)
+                    .emissive(lh_col[0], lh_col[1], lh_col[2], 1.35 + whistle_flare * 0.85)
                     .volumetric(),
             );
         }
@@ -1142,6 +1306,32 @@ impl WorldScene {
         draws.push(DrawCmd::opaque(MeshId::Box, TexId::Brass, trr(p2x * 0.5, 15.30, p2z * 0.5, Quat::from_rotation_y(-arm2_a), arm2_len, 0.07, 0.07)).pbr(0.86, 0.22));
         draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(p2x, 15.30, p2z, 0.72, 0.72, 0.72)).pbr(0.88, 0.22));
         draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Copper, trr(p2x, 15.30, p2z, Quat::from_rotation_x(0.42) * Quat::from_rotation_z(0.25), 0.70, 0.35, 0.70)).pbr(0.76, 0.28));
+        // Orbiting Gilded Clockwork Relic Planetoids on the Grand Orrery spire
+        for (ri, &collected) in state.collected_relics.iter().enumerate() {
+            if !collected {
+                continue;
+            }
+            let r_rad = 2.65 + ri as f32 * 0.16;
+            let r_spd = 0.62 - ri as f32 * 0.07;
+            let r_ang = t * r_spd * mult + ri as f32 * 1.256;
+            let r_y = 11.8 + ri as f32 * 0.45;
+            let r_pos = Vec3::new(r_ang.cos() * r_rad, r_y, r_ang.sin() * r_rad);
+            draws.push(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, trr(r_pos.x, r_pos.y, r_pos.z, Quat::from_rotation_y(-r_ang) * Quat::from_rotation_z(t * 2.2), 0.38, 0.38, 0.16)).pbr(0.92, 0.14).no_shadow());
+            draws.push(DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(r_pos.x, r_pos.y, r_pos.z, Quat::from_rotation_y(t * 2.8), 0.20, 0.20, 0.20)).color(1.0, 0.94, 0.68, 1.0).emissive(1.0, 0.84, 0.38, 2.5).unlit().no_shadow());
+        }
+        // Expanding golden harmonic ripple ring around the Orrery core on relic recovery / conduit ignition
+        if state.orrery_ripple_timer > 0.0 {
+            let u = (1.0 - state.orrery_ripple_timer / 1.4).clamp(0.0, 1.0);
+            let r_ring = 1.6 + u * 16.5;
+            let a_ring = (1.0 - u) * 0.65;
+            draws.push(
+                DrawCmd::opaque(MeshId::TorusHi, TexId::White, tr(0.0, 14.85, 0.0, r_ring, 0.55, r_ring))
+                    .color(1.0, 0.90, 0.54, a_ring)
+                    .emissive(1.0, 0.82, 0.38, 2.4 * (1.0 - u))
+                    .unlit()
+                    .translucent(),
+            );
+        }
 
         // Physically non-colliding, axle-mounted clockwork gear train clearing buttresses below
         draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Iron, trr(0.0, 9.05, 1.35, Quat::from_rotation_x(FRAC_PI_2), 0.34, 0.60, 0.34)).pbr(0.76, 0.34));
@@ -2025,6 +2215,9 @@ impl WorldScene {
         // Roaring deep orange-amber coal hearth recessed behind 6 vertical cast-iron grate bars + wide bloom halo
         let flicker = 1.0 + (t * 7.2).sin() * 0.08 + (t * 13.7).cos() * 0.04;
         draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, tr(f_orig.x - 2.65, f_orig.y + 1.4, f_orig.z, 0.45, 1.78, 2.75)).color(1.0, 0.34, 0.05, 1.0).emissive(1.0, 0.32, 0.04, 2.8 * flicker).unlit());
+        // Glowing molten copper slag trough beside the Foundry boiler
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(-33.4, 4.14, 6.8, 2.4, 0.22, 0.72)).pbr(0.78, 0.34).no_shadow());
+        draws.push(DrawCmd::opaque(MeshId::Box, TexId::White, tr(-33.4, 4.24, 6.8, 2.15, 0.06, 0.48)).color(1.0, 0.42, 0.06, 1.0).emissive(1.0, 0.36, 0.05, 2.4 * flicker).unlit().no_shadow());
         for gb in 0..6 {
             let gz = f_orig.z - 1.15 + gb as f32 * 0.46;
             draws.push(DrawCmd::opaque(MeshId::Box, TexId::Iron, tr(f_orig.x - 2.38, f_orig.y + 1.4, gz, 0.09, 1.88, 0.09)).pbr(0.76, 0.36));
@@ -2142,6 +2335,19 @@ impl WorldScene {
         draws.push(DrawCmd::opaque(MeshId::Box, TexId::Wood, phono_m * tr(0.0, 0.58, 0.0, 1.1, 1.15, 1.1)));
         draws.push(hl(DrawCmd::opaque(MeshId::Cone, TexId::Brass, phono_m * trr(-0.2, 1.85, 0.0, Quat::from_rotation_z(2.45), 1.25, 1.25, 1.25)).pbr(0.86, 0.22), InteractAction::PlayPhonograph));
         draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SignPhono, phono_m * trr(-0.62, 0.72, 0.0, Quat::from_rotation_y(-FRAC_PI_2), 1.18, 0.44, 1.0)).unlit());
+        let phono_active = state.pending_melody.is_some() || state.phono_spin_timer > 0.0;
+        let cyl_spin = if phono_active { t * 6.5 } else { 0.0 };
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Brass, phono_m * trr(0.18, 1.24, 0.0, Quat::from_rotation_x(cyl_spin) * Quat::from_rotation_z(FRAC_PI_2), 0.20, 0.42, 0.20)).pbr(0.88, 0.18).no_shadow());
+        if phono_active {
+            for mi in 0..6 {
+                let mp = ((t * 0.65 + mi as f32 / 6.0) % 1.0).clamp(0.0, 1.0);
+                let base_w = phono_m.transform_point3(Vec3::new(-0.55, 2.25, 0.0));
+                let mpos = base_w + Vec3::new((t * 2.1 + mi as f32 * 1.4).sin() * 0.45 * mp, mp * 2.6, (t * 1.7 + mi as f32 * 1.9).cos() * 0.45 * mp);
+                let mfc = (cam_pos.x - mpos.x).atan2(cam_pos.z - mpos.z);
+                let ma = (1.0 - mp) * (mp * 5.0).min(1.0);
+                draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(mpos.x, mpos.y, mpos.z, Quat::from_rotation_y(mfc), 0.34, 0.34, 1.0)).color(1.0, 0.88, 0.48, 0.62 * ma).emissive(1.0, 0.80, 0.34, 2.2 * ma).unlit().translucent());
+            }
+        }
 
         // Sound Organ lever (with spring-back kick animation)
         let ol_m = Mat4::from_translation(Vec3::new(c_orig.x - 0.6, c_orig.y + 0.92, c_orig.z + 4.6))
@@ -2904,6 +3110,85 @@ impl WorldScene {
                     .unlit()
                     .translucent(),
             );
+        }
+
+        // Five Lost Gilded Clockwork Relics across the outer corners of the isle
+        for (ri, &(_, _, [rx, rz])) in RELIC_META.iter().enumerate() {
+            if state.collected_relics[ri] {
+                continue;
+            }
+            let ry = get_terrain_height(rx, rz, false);
+            let act = InteractAction::CollectRelic(ri);
+            draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(rx, ry + 0.14, rz, 0.68, 0.28, 0.68)).uv_scale(0.6).triplanar().no_shadow());
+            draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, tr(rx, ry + 0.30, rz, 0.36, 0.22, 0.36)).pbr(0.88, 0.18).no_shadow());
+            let r_bob = (t * 2.4 + ri as f32 * 1.1).sin() * 0.10;
+            let ry_orb = ry + 0.96 + r_bob;
+            draws.push(hl(DrawCmd::opaque(MeshId::Gear12, TexId::Brass, trr(rx, ry_orb, rz, Quat::from_rotation_y(t * 1.6 + ri as f32) * Quat::from_rotation_x(0.35), 0.56, 0.56, 0.24)).pbr(0.92, 0.14).no_shadow(), act));
+            draws.push(hl(DrawCmd::opaque(MeshId::Octahedron, TexId::White, trr(rx, ry_orb, rz, Quat::from_rotation_y(-t * 2.2), 0.26, 0.26, 0.26)).color(1.0, 0.94, 0.68, 1.0).emissive(1.0, 0.84, 0.34, 2.5).unlit().no_shadow(), act));
+            let rfc = (cam_pos.x - rx).atan2(cam_pos.z - rz);
+            draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(rx, ry_orb, rz, Quat::from_rotation_y(rfc), 1.45, 1.45, 1.0)).color(1.0, 0.84, 0.38, 0.36).emissive(1.0, 0.78, 0.28, 1.15).unlit().translucent());
+        }
+
+        // Brass Sky Mortar (Solstice Fireworks Launcher) mirroring the Owl on the Plaza ascent (3.8, 4.05, 10.6)
+        let mo_p = Vec3::new(3.8, 4.05, 10.6);
+        let mo_armed = state.relics_found_count() == 5 || state.awakened;
+        draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(mo_p.x, mo_p.y + 0.18, mo_p.z, 0.92, 0.36, 0.92)).uv_scale(0.6).triplanar().no_shadow());
+        draws.push(hl(DrawCmd::opaque(MeshId::Cylinder, TexId::Copper, trr(mo_p.x, mo_p.y + 0.92, mo_p.z, Quat::from_rotation_x(-0.22), 0.48, 1.25, 0.48)).pbr(0.72, 0.28).no_shadow(), InteractAction::LaunchSolsticeFireworks));
+        draws.push(hl(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(mo_p.x, mo_p.y + 1.48, mo_p.z - 0.12, Quat::from_rotation_x(-0.22), 0.28, 0.32, 0.28)).pbr(0.88, 0.18).no_shadow(), InteractAction::LaunchSolsticeFireworks));
+        // 5 relic socket gems wrapping the mortar base
+        for gi in 0..5 {
+            let ga = (gi as f32 / 5.0) * TAU;
+            let lit = state.collected_relics[gi] || state.awakened;
+            let gp = Vec3::new(mo_p.x + ga.cos() * 0.48, mo_p.y + 0.42, mo_p.z + ga.sin() * 0.48);
+            draws.push(DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(gp.x, gp.y, gp.z, 0.085, 0.085, 0.085))
+                .color(if lit { 1.0 } else { 0.24 }, if lit { 0.86 } else { 0.20 }, if lit { 0.32 } else { 0.16 }, 1.0)
+                .emissive(1.0, 0.80, 0.28, if lit { 2.4 } else { 0.1 })
+                .unlit()
+                .no_shadow());
+        }
+        if mo_armed {
+            let mfc = (cam_pos.x - mo_p.x).atan2(cam_pos.z - mo_p.z);
+            draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(mo_p.x, mo_p.y + 1.56, mo_p.z - 0.14, Quat::from_rotation_y(mfc), 1.0, 1.0, 1.0)).color(1.0, 0.86, 0.42, 0.36).emissive(1.0, 0.76, 0.28, 1.2).unlit().translucent());
+        }
+
+        // Celestial Solstice Fireworks blooming high above the Grand Orrery!
+        let fw_active = state.fireworks_timer > 0.0 || (state.awakened && state.awakened_timer < 10.0);
+        if fw_active {
+            let fw_t = if state.fireworks_timer > 0.0 {
+                7.5 - state.fireworks_timer
+            } else {
+                state.awakened_timer
+            };
+            let bursts: [([f32; 3], Vec3, f32); 3] = [
+                ([1.0, 0.84, 0.28], Vec3::new(-3.2, 26.5, -2.5), 0.0),
+                ([0.22, 0.96, 0.72], Vec3::new(5.6, 29.2, -5.2), 0.85),
+                ([1.0, 0.28, 0.42], Vec3::new(-0.8, 31.0, 4.4), 1.65),
+            ];
+            for (bi, &(col, center, delay)) in bursts.iter().enumerate() {
+                let age = ((fw_t - delay + state.fireworks_seed * 0.13) % 3.2).max(0.0);
+                if age < 0.05 || age > 2.35 {
+                    continue;
+                }
+                let u = (age / 2.35).clamp(0.0, 1.0);
+                let radius = (1.0 - (1.0 - u).powi(3)) * 6.4;
+                let droop = u * u * 2.8;
+                let alpha = (1.0 - u).powf(1.3);
+                for si in 0..16 {
+                    let phi = (si as f32 * 2.39996) + bi as f32;
+                    let cy = 1.0 - (si as f32 / 7.5) * 1.0;
+                    let ry = (1.0 - cy * cy).max(0.0).sqrt();
+                    let dir = Vec3::new(phi.cos() * ry, cy, phi.sin() * ry);
+                    let sp = center + dir * radius - Vec3::Y * droop;
+                    let tw = 0.72 + 0.28 * (t * 14.0 + si as f32 * 2.1).sin();
+                    draws.push(
+                        DrawCmd::opaque(MeshId::SphereLo, TexId::White, tr(sp.x, sp.y, sp.z, 0.34, 0.34, 0.34))
+                            .color(col[0] * 0.4 + 0.6, col[1] * 0.4 + 0.6, col[2] * 0.4 + 0.6, alpha)
+                            .emissive(col[0], col[1], col[2], 3.0 * alpha * tw)
+                            .unlit()
+                            .no_shadow(),
+                    );
+                }
+            }
         }
 
         // Camera-wrapped 3D Falling Snowfield (1 single draw call for 750 snowflakes!)
