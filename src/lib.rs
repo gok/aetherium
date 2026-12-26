@@ -1910,8 +1910,13 @@ impl ApplicationHandler<AppEvent> for App {
                                 KeyCode::KeyG if !ke.repeat && matches!(self.state.modal, ActiveModal::None) => {
                                     self.throw_snowball();
                                 }
-                                KeyCode::Space if !ke.repeat && self.state.photo_mode && matches!(self.state.modal, ActiveModal::None) => {
-                                    self.snap_daguerreotype();
+                                KeyCode::Space if !ke.repeat && matches!(self.state.modal, ActiveModal::None) => {
+                                    if self.state.photo_mode {
+                                        self.snap_daguerreotype();
+                                    } else if matches!(self.state.ride, RideState::Walking) {
+                                        self.audio.unlock();
+                                        self.player.try_jump();
+                                    }
                                 }
                                 KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4 | KeyCode::Digit5
                                     if !ke.repeat && matches!(self.state.modal, ActiveModal::None) =>

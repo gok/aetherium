@@ -18,6 +18,8 @@ pub struct PlayerController {
     pub mouse_locked: bool,
     pub bob_timer: f32,
     pub bob_offset: f32,
+    pub jump_offset: f32,
+    pub jump_vel: f32,
     pub shake_offset: Vec3,
     pub step_accum: f32,
     pub hovered_idx: Option<usize>,
@@ -43,6 +45,8 @@ impl PlayerController {
             mouse_locked: false,
             bob_timer: 0.0,
             bob_offset: 0.0,
+            jump_offset: 0.0,
+            jump_vel: 0.0,
             shake_offset: Vec3::ZERO,
             step_accum: 0.0,
             hovered_idx: None,
@@ -68,6 +72,8 @@ impl PlayerController {
         self.dragging = false;
         self.mouse_locked = false;
         self.bob_offset = 0.0;
+        self.jump_offset = 0.0;
+        self.jump_vel = 0.0;
         self.shake_offset = Vec3::ZERO;
         self.hovered_idx = None;
         self.touch_move = (0.0, 0.0);
@@ -76,8 +82,17 @@ impl PlayerController {
         self.zoom_held = false;
     }
 
+    pub fn try_jump(&mut self) -> bool {
+        if self.jump_offset <= 0.001 && self.jump_vel <= 0.0 {
+            self.jump_vel = 5.4;
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn eye_pos(&self) -> Vec3 {
-        self.pos + Vec3::new(0.0, self.bob_offset, 0.0) + self.shake_offset
+        self.pos + Vec3::new(0.0, self.bob_offset + self.jump_offset, 0.0) + self.shake_offset
     }
 
     pub fn forward(&self) -> Vec3 {
@@ -160,15 +175,29 @@ impl PlayerController {
                     self.pos.z += dz;
                 }
 
-                self.bob_timer += dt * if shift || stick_run { 12.0 } else { 8.5 };
-                self.bob_offset = self.bob_timer.sin() * 0.06;
-                self.step_accum += dt * speed;
-                if self.step_accum > 2.45 {
-                    self.step_accum = 0.0;
-                    step_sound = true;
+                if self.jump_offset > 0.01 {
+                    self.bob_offset *= (1.0 - dt * 10.0).max(0.0);
+                } else {
+                    self.bob_timer += dt * if shift || stick_run { 12.0 } else { 8.5 };
+                    self.bob_offset = self.bob_timer.sin() * 0.06;
+                    self.step_accum += dt * speed;
+                    if self.step_accum > 2.45 {
+                        self.step_accum = 0.0;
+                        step_sound = true;
+                    }
                 }
             } else {
                 self.bob_offset *= (1.0 - dt * 10.0).max(0.0);
+            }
+
+            if self.jump_offset > 0.0 || self.jump_vel > 0.0 {
+                self.jump_vel -= 17.5 * dt;
+                self.jump_offset += self.jump_vel * dt;
+                if self.jump_offset <= 0.0 {
+                    self.jump_offset = 0.0;
+                    self.jump_vel = 0.0;
+                    step_sound = true;
+                }
             }
 
             let target_y = height_fn(self.pos.x, self.pos.z) + self.eye_height;
@@ -295,5 +324,32 @@ fn ray_aabb(orig: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
         None
     } else {
         Some(if tmin >= 0.0 { tmin } else { tmax })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jump_arc_and_landing_work() {
+        let mut p = PlayerController::new();
+        assert!(p.try_jump());
+        // Mid-air double jump ignored
+        assert!(!p.try_jump());
+        let mut peak = 0.0_f32;
+        let mut landed_sound = false;
+        for _ in 0..80 {
+            if p.update_movement_with(0.016, true, |_, _| true, |_, _| 4.0) {
+                landed_sound = true;
+            }
+            peak = peak.max(p.jump_offset);
+        }
+        assert!(peak > 0.5, "expected noticeable jump arc, got {peak}");
+        assert_eq!(p.jump_offset, 0.0);
+        assert_eq!(p.jump_vel, 0.0);
+        assert!(landed_sound, "expected landing footstep thud");
+        // Can jump again once grounded
+        assert!(p.try_jump());
     }
 }
