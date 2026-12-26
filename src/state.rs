@@ -237,11 +237,11 @@ pub const ORGAN_NOTES: [(&str, f32, f32); 5] = [
 ];
 
 pub const ORGAN_POETIC: [&str; 5] = [
-    "the sea's deepest root (first and lowest pipe)",
-    "a gentle second step above the tide",
-    "the warm sunlit third",
-    "the gull's bright fifth",
-    "the high octave crown (tallest voice)",
+    "the deepest, lowest voice (first tone)",
+    "the second step above the deep",
+    "the middle voice (third tone)",
+    "the fourth bright voice",
+    "the highest, ringing crown (fifth tone)",
 ];
 
 pub const COMPASS_LABELS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];

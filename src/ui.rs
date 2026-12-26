@@ -625,6 +625,14 @@ fn draw_hud(
                                 ui.vertical(|ui| {
                                     ui.set_width(24.0);
                                     let (slot, _) = ui.allocate_exact_size(Vec2::new(22.0, 35.0), egui::Sense::hover());
+                                    let rung_col = Color32::from_rgba_unmultiplied(198, 150, 68, 82);
+                                    for &rh in &bar_heights {
+                                        let ry = slot.bottom() - rh;
+                                        ui.painter().line_segment(
+                                            [Pos2::new(slot.left() + 1.0, ry), Pos2::new(slot.right() - 1.0, ry)],
+                                            Stroke::new(1.0_f32, rung_col),
+                                        );
+                                    }
                                     let bar = Rect::from_min_max(
                                         Pos2::new(slot.center().x - 6.0, slot.bottom() - bh),
                                         Pos2::new(slot.center().x + 6.0, slot.bottom()),
@@ -642,7 +650,13 @@ fn draw_hud(
                                             egui::StrokeKind::Outside,
                                         );
                                     }
-                                    ui.label(RichText::new(*numeral).strong().size(10.0).color(if lit { EMERALD } else { PARCHMENT }));
+                                    let step_num = state.organ_target[idx].min(4) + 1;
+                                    ui.label(
+                                        RichText::new(format!("{numeral}·{step_num}"))
+                                            .strong()
+                                            .size(9.5)
+                                            .color(if lit { EMERALD } else { PARCHMENT }),
+                                    );
                                 });
                             }
                         });

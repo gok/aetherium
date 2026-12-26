@@ -571,7 +571,7 @@ impl App {
                         step_interval: 0.62,
                         test_on_finish: false,
                     });
-                    self.state.melody_strip = Some((3.4, -1));
+                    self.state.melody_strip = Some((5.0, -1));
                 }
             }
         }
@@ -1072,7 +1072,7 @@ impl App {
                     let note_idx = mel.notes[s];
                     self.audio.play_organ(ORGAN_NOTES[note_idx].1, 0.52);
                     if mel.is_target_clue {
-                        self.state.melody_strip = Some((1.4, s as i32));
+                        self.state.melody_strip = Some((4.5, s as i32));
                     } else {
                         self.state.organ_pulse[s] = 1.2;
                     }
