@@ -816,7 +816,7 @@ impl WorldScene {
             (Vec3::new(-33.5, 5.6, 4.0), 16.0, [1.0, 0.42, 0.08], (if state.foundry_solved { 3.4 } else { 2.8 }) * hearth_flicker),
             (Vec3::new(-29.2, 6.4, 4.0), 14.0, [1.0, 0.56, 0.22], 1.15 * (0.96 + 0.04 * hearth_flicker)),
             // Harbor Lighthouse rotating Fresnel beacon (custom tint + flares on Harbor Whistle!)
-            (Vec3::new(14.2, 13.6, 27.5), 28.0, LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].1, 3.2 + whistle_flare * 2.4),
+            (Vec3::new(14.2, 13.6, 27.5), 42.0, LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].1, 5.2 + whistle_flare * 2.8),
             // Conservatory dome + interior glow
             (Vec3::new(32.0, 11.2, 4.0), 20.0, [0.25, 0.92, 0.68], if state.conservatory_solved { 2.6 } else { 1.1 }),
             (Vec3::new(28.5, 6.5, 4.0), 12.0, [0.55, 0.96, 0.78], 0.8),
@@ -1211,19 +1211,30 @@ impl WorldScene {
 
         // Spinning 3D Brass Fresnel optic cage around lantern core
         draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Brass, trr(lh_x, 13.55, lh_z, Quat::from_rotation_y(lh_rot) * Quat::from_rotation_x(FRAC_PI_2), 0.88, 0.35, 0.88)).pbr(0.88, 0.18).no_shadow());
-        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(lh_x, 13.55, lh_z, 1.18, 1.35, 1.18)).color(lh_col[0] * 0.4 + 0.6, lh_col[1] * 0.4 + 0.6, lh_col[2] * 0.4 + 0.6, 1.0).emissive(lh_col[0], lh_col[1], lh_col[2], 3.4 + whistle_flare * 1.6).unlit());
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(lh_x, 13.55, lh_z, 1.24, 1.42, 1.24)).color(lh_col[0] * 0.85 + 0.15, lh_col[1] * 0.85 + 0.15, lh_col[2] * 0.85 + 0.15, 1.0).emissive(lh_col[0], lh_col[1], lh_col[2], 3.8 + whistle_flare * 1.6).unlit());
         let lh_fc = (cam_pos.x - lh_x).atan2(cam_pos.z - lh_z);
-        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(lh_x, 13.55, lh_z, Quat::from_rotation_y(lh_fc), 6.4 + whistle_flare * 2.8, 6.4 + whistle_flare * 2.8, 1.0)).color(lh_col[0], lh_col[1], lh_col[2], 0.45 + whistle_flare * 0.25).emissive(lh_col[0], lh_col[1], lh_col[2], 1.2 + whistle_flare * 0.9).unlit().translucent());
+        let halo_sz = 9.2 + whistle_flare * 3.2;
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(lh_x, 13.55, lh_z, Quat::from_rotation_y(lh_fc), halo_sz, halo_sz, 1.0)).color(lh_col[0], lh_col[1], lh_col[2], 0.62 + whistle_flare * 0.22).emissive(lh_col[0], lh_col[1], lh_col[2], 1.85 + whistle_flare * 1.0).unlit().translucent());
         for dir_sign in [1.0_f32, -1.0_f32] {
             let yaw = lh_rot + if dir_sign < 0.0 { PI } else { 0.0 };
             let beam_rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(-FRAC_PI_2 - 0.14);
             let beam_dir = beam_rot * Vec3::new(0.0, -1.0, 0.0);
-            let beam_len = 28.0_f32;
-            let beam_pos = Vec3::new(lh_x, 13.55, lh_z) + beam_dir * (beam_len * 0.5);
+            // Outer wide saturated colored beam
+            let outer_len = 44.0_f32;
+            let outer_pos = Vec3::new(lh_x, 13.55, lh_z) + beam_dir * (outer_len * 0.5);
             draws.push(
-                DrawCmd::opaque(MeshId::OpenCone, TexId::White, trr(beam_pos.x, beam_pos.y, beam_pos.z, beam_rot, 7.6, beam_len, 7.6))
-                    .color(lh_col[0] * 0.5 + 0.5, lh_col[1] * 0.5 + 0.5, lh_col[2] * 0.5 + 0.5, 0.28 + whistle_flare * 0.14)
-                    .emissive(lh_col[0], lh_col[1], lh_col[2], 1.35 + whistle_flare * 0.85)
+                DrawCmd::opaque(MeshId::OpenCone, TexId::White, trr(outer_pos.x, outer_pos.y, outer_pos.z, beam_rot, 13.6, outer_len, 13.6))
+                    .color(lh_col[0], lh_col[1], lh_col[2], 0.42 + whistle_flare * 0.16)
+                    .emissive(lh_col[0], lh_col[1], lh_col[2], 2.25 + whistle_flare * 1.1)
+                    .volumetric(),
+            );
+            // Inner vivid core beam
+            let core_len = 36.0_f32;
+            let core_pos = Vec3::new(lh_x, 13.55, lh_z) + beam_dir * (core_len * 0.5);
+            draws.push(
+                DrawCmd::opaque(MeshId::OpenCone, TexId::White, trr(core_pos.x, core_pos.y, core_pos.z, beam_rot, 5.4, core_len, 5.4))
+                    .color(lh_col[0], lh_col[1], lh_col[2], 0.34 + whistle_flare * 0.14)
+                    .emissive(lh_col[0], lh_col[1], lh_col[2], 2.75 + whistle_flare * 1.1)
                     .volumetric(),
             );
         }

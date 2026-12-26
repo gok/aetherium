@@ -382,10 +382,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let f_dir = to_lh_frag / d_lh;
         let lh_yaw = t * 0.65;
         let b_dir = vec2<f32>(cos(lh_yaw), -sin(lh_yaw));
-        let align_beam = pow(abs(dot(f_dir, b_dir)), 22.0);
-        let falloff = exp(-d_lh * 0.028) * smoothstep(3.5, 11.0, d_lh);
+        let align_beam = pow(abs(dot(f_dir, b_dir)), 9.5);
+        let falloff = exp(-d_lh * 0.017) * smoothstep(3.5, 11.0, d_lh);
         let wave_catch = 0.65 + 0.70 * max(dot(n, normalize(vec3<f32>(-f_dir.x, 0.32, -f_dir.y))), 0.0);
-        col += frame.pl_col_int[12].rgb * align_beam * falloff * wave_catch * (0.28 + 0.52 * fresnel) * 1.35;
+        col += frame.pl_col_int[12].rgb * align_beam * falloff * wave_catch * (0.28 + 0.52 * fresnel) * 2.45;
     }
 
     // Organic wind-streaked foam, lacy boulder contact foam, breaking whitecaps & rolling shore-break surf

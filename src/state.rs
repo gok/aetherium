@@ -191,10 +191,10 @@ pub const CYLINDER_META: [(&str, &str, [f32; 2]); 4] = [
 pub const ORGAN_TIMBRES: [&str; 3] = ["Pipe Organ", "Music Box", "Tubular Bells"];
 
 pub const LIGHTHOUSE_TINTS: [(&str, [f32; 3]); 4] = [
-    ("Golden Amber", [1.0, 0.80, 0.40]),
-    ("Emerald Harbor", [0.18, 0.94, 0.58]),
-    ("Sapphire Aether", [0.28, 0.68, 1.0]),
-    ("Solstice Crimson", [1.0, 0.24, 0.22]),
+    ("Golden Amber", [1.0, 0.68, 0.14]),
+    ("Emerald Harbor", [0.04, 1.0, 0.36]),
+    ("Sapphire Aether", [0.08, 0.46, 1.0]),
+    ("Solstice Crimson", [1.0, 0.08, 0.08]),
 ];
 
 pub const RELIC_META: [(&str, &str, [f32; 2]); 5] = [

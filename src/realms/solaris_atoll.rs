@@ -767,7 +767,7 @@ impl Realm for SolarisAtollRealm {
             (Vec3::new(-28.0, 6.5, 2.0), 16.0, [0.22, 0.88, 0.86], if state.foundry_solved { 2.6 } else { 1.2 }),
             (Vec3::new(-28.0, 5.5, 2.0), 12.0, [1.0, 0.78, 0.42], 0.9),
             // Slot 12: Solar Mirror Lighthouse (mirrored in water.wgsl!)
-            (Vec3::new(13.5, 13.0, 25.5), 30.0, LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].1, 3.2),
+            (Vec3::new(13.5, 13.0, 25.5), 42.0, LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].1, 4.8),
             (Vec3::new(28.0, 8.2, 2.0), 18.0, [0.28, 0.94, 0.70], if state.conservatory_solved { 2.6 } else { 1.1 }),
             (Vec3::new(28.0, 5.5, 2.0), 12.0, [1.0, 0.86, 0.56], 0.9),
             (Vec3::new(-20.0, 10.6, -20.0), 18.0, [0.46, 0.78, 1.0], if state.observatory_solved { 2.8 } else { 1.1 }),
@@ -1014,10 +1014,23 @@ impl Realm for SolarisAtollRealm {
         let lh_tint = LIGHTHOUSE_TINTS[state.lighthouse_tint.min(3)].1;
         draws.push(DrawCmd::opaque(MeshId::Cylinder, TexId::Stone, tr(13.5, 7.6, 25.5, 1.55, 10.2, 1.55)).color(0.97, 0.93, 0.86, 1.0).pbr(0.0, 0.72));
         draws.push(DrawCmd::opaque(MeshId::Torus, TexId::Copper, trr(13.5, 12.6, 25.5, Quat::from_rotation_x(FRAC_PI_2), 1.9, 0.18, 1.9)).pbr(0.88, 0.22));
-        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(13.5, 13.0, 25.5, 0.85, 0.85, 0.85)).emissive(lh_tint[0], lh_tint[1], lh_tint[2], 3.2).unlit());
+        draws.push(DrawCmd::opaque(MeshId::Sphere, TexId::White, tr(13.5, 13.0, 25.5, 0.96, 0.96, 0.96)).color(lh_tint[0] * 0.85 + 0.15, lh_tint[1] * 0.85 + 0.15, lh_tint[2] * 0.85 + 0.15, 1.0).emissive(lh_tint[0], lh_tint[1], lh_tint[2], 3.8).unlit());
         draws.push(DrawCmd::opaque(MeshId::Cone, TexId::Copper, tr(13.5, 14.3, 25.5, 1.65, 1.4, 1.65)).pbr(0.88, 0.22));
-        let beam_rot = Quat::from_rotation_y(t * 0.55) * Quat::from_rotation_x(FRAC_PI_2);
-        draws.push(DrawCmd::opaque(MeshId::OpenCone, TexId::White, trr(13.5, 13.0, 25.5, beam_rot, 3.8, 22.0, 3.8)).color(lh_tint[0], lh_tint[1], lh_tint[2], 0.18).emissive(lh_tint[0], lh_tint[1], lh_tint[2], 1.8).volumetric());
+        let lh_fc = (cam_pos.x - 13.5).atan2(cam_pos.z - 25.5);
+        draws.push(DrawCmd::opaque(MeshId::Plane, TexId::SoftPuff, trr(13.5, 13.0, 25.5, Quat::from_rotation_y(lh_fc), 8.2, 8.2, 1.0)).color(lh_tint[0], lh_tint[1], lh_tint[2], 0.56).emissive(lh_tint[0], lh_tint[1], lh_tint[2], 1.75).unlit().translucent());
+        for dir_sign in [1.0_f32, -1.0_f32] {
+            let yaw = t * 0.55 + if dir_sign < 0.0 { PI } else { 0.0 };
+            let beam_rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(-FRAC_PI_2 - 0.14);
+            let beam_dir = beam_rot * Vec3::new(0.0, -1.0, 0.0);
+            let beam_len = 40.0_f32;
+            let beam_pos = Vec3::new(13.5, 13.0, 25.5) + beam_dir * (beam_len * 0.5);
+            draws.push(
+                DrawCmd::opaque(MeshId::OpenCone, TexId::White, trr(beam_pos.x, beam_pos.y, beam_pos.z, beam_rot, 12.2, beam_len, 12.2))
+                    .color(lh_tint[0], lh_tint[1], lh_tint[2], 0.38)
+                    .emissive(lh_tint[0], lh_tint[1], lh_tint[2], 2.35)
+                    .volumetric(),
+            );
+        }
         draws.push(hl(DrawCmd::opaque(MeshId::Sphere, TexId::Brass, tr(11.8, hy(11.8, 26.6) + 0.95, 26.6, 0.34, 0.34, 0.34)).emissive(lh_tint[0], lh_tint[1], lh_tint[2], 1.4), InteractAction::CycleLighthouseTint));
         draws.push(hl(DrawCmd::opaque(MeshId::OpenCone, TexId::Brass, trr(15.2, hy(15.2, 27.6) + 1.6, 27.6, Quat::from_rotation_z((state.bell_swing_timer * 7.0).sin() * 0.28 * (state.bell_swing_timer / 3.2).min(1.0)), 0.45, 0.65, 0.45)).pbr(0.92, 0.18), InteractAction::RingLighthouseBell));
 
