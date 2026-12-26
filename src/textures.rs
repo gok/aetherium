@@ -1559,7 +1559,7 @@ pub fn render_chronometer_dial_rgba(hour: usize, quarter: usize, tide: usize, so
     );
 
     // Crisp hour & minute hands matching actual Chronometer dial state
-    let hr = ((hour.saturating_sub(1)) % 12) as f32;
+    let hr = (hour % 12) as f32;
     let q = (quarter % 4) as f32;
     let h_ang = ((hr + q * 0.25) / 12.0) * TAU - PI * 0.5;
     let m_ang = (q / 4.0) * TAU - PI * 0.5;
@@ -1738,5 +1738,41 @@ pub fn generate_texture_set(id: TexId) -> TextureSet {
             let (w, h, albedo) = render_vault_seal_rgba(3, 3, false);
             TextureSet { width: w, height: h, albedo, normal: flat_normal(w, h) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn px_r(buf: &[u8], w: u32, x: f32, y: f32) -> u8 {
+        let idx = ((y.round() as u32 * w + x.round() as u32) * 4) as usize;
+        buf[idx]
+    }
+
+    fn hand_pt(hour_pos: f32, radius: f32) -> (f32, f32) {
+        let a = (hour_pos / 12.0) * TAU - PI * 0.5;
+        (256.0 + a.cos() * radius, 256.0 + a.sin() * radius)
+    }
+
+    #[test]
+    fn chronometer_hour_hand_points_to_exact_hour() {
+        let (w, _, buf2) = render_chronometer_dial_rgba(2, 0, 1, false);
+        let (x2, y2) = hand_pt(2.0, 62.0);
+        let (x1, y1) = hand_pt(1.0, 62.0);
+        assert!(px_r(&buf2, w, x2, y2) < 60, "hour=2 hand should be drawn at II");
+        assert!(px_r(&buf2, w, x1, y1) > 180, "hour=2 should leave I clear parchment");
+
+        let (w, _, buf3) = render_chronometer_dial_rgba(3, 0, 0, false);
+        let (x3, y3) = hand_pt(3.0, 68.0);
+        let (x2b, y2b) = hand_pt(2.0, 68.0);
+        assert!(px_r(&buf3, w, x3, y3) < 60, "hour=3 hand should be drawn at III");
+        assert!(px_r(&buf3, w, x2b, y2b) > 180, "hour=3 should leave II clear parchment");
+
+        let (w, _, buf12) = render_chronometer_dial_rgba(12, 1, 2, false);
+        let (x12, y12) = hand_pt(0.25, 84.0);
+        let (x11, y11) = hand_pt(11.0, 84.0);
+        assert!(px_r(&buf12, w, x12, y12) < 60, "hour=12:15 hand should point just past XII");
+        assert!(px_r(&buf12, w, x11, y11) > 180, "hour=12:15 should leave XI clear parchment");
     }
 }
